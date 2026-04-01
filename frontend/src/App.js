@@ -7,9 +7,9 @@ import {
 } from "react-router-dom";
 import Analytics from "./pages/dashboard/Analytics";
 import Chats from "./pages/dashboard/Chats";
-import Contacts from "./pages/dashboard/Contacts";
 import Integration from "./pages/dashboard/Integration";
 import Items from "./pages/dashboard/Items";
+import Orders from "./pages/dashboard/Orders";
 import Settings from "./pages/dashboard/Settings";
 import Home from "./pages/Home";
 import Login, { isAuthenticated } from "./pages/Login";
@@ -38,7 +38,7 @@ function App() {
           <Route index element={<Navigate to="/analytics" replace />} />
           <Route path="analytics" element={<Analytics />} />
           <Route path="chats" element={<Chats />} />
-          <Route path="contacts" element={<Contacts />} />
+          <Route path="orders" element={<Orders />} />
           <Route path="items" element={<Items />} />
           <Route path="integration" element={<Integration />} />
           <Route path="settings" element={<Settings />} />

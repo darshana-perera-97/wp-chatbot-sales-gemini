@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { setAuthenticated } from "./Login";
-
-const API_BASE = process.env.REACT_APP_API_BASE || "http://localhost:3090";
+import { API_BASE } from "../config/api";
 
 const NAV = [
   { to: "/analytics", label: "Analytics", icon: "chart" },
   { to: "/chats", label: "Chats", icon: "chat" },
-  { to: "/contacts", label: "Contacts", icon: "users" },
+  { to: "/orders", label: "Orders", icon: "box" },
   { to: "/items", label: "Items", icon: "box" },
   { to: "/integration", label: "Integration", icon: "plug" },
   { to: "/settings", label: "Settings", icon: "gear" }

@@ -10,8 +10,7 @@ import {
   XAxis,
   YAxis
 } from "recharts";
-
-const API_BASE = process.env.REACT_APP_API_BASE || "http://localhost:3090";
+import { API_BASE } from "../../config/api";
 
 function StatCard({ title, value, icon }) {
   return (

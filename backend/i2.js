@@ -1,5 +1,5 @@
 const url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent";
-const apiKey = "AIzaSyCZ7ps7WRhwEHnZWL7RjexmMZ71XWxpXCs"; // Replace with your actual key
+const apiKey = ""; // Replace with your actual key
 
 const question =
   process.argv.slice(2).join(" ").trim() || "Longest river in sri lanka in sinhala";

@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { QRCodeCanvas } from "qrcode.react";
-
-const API_BASE = process.env.REACT_APP_API_BASE || "http://localhost:3090";
+import { API_BASE } from "../../config/api";
 
 export default function Integration() {
   const [waModalOpen, setWaModalOpen] = useState(false);

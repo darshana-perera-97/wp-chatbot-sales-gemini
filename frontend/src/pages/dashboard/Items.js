@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-
-const API_BASE = process.env.REACT_APP_API_BASE || "http://localhost:3090";
+import { API_BASE } from "../../config/api";
 
 function ModalShell({ title, children, onClose, footer }) {
   useEffect(() => {
@@ -44,6 +43,31 @@ function ModalShell({ title, children, onClose, footer }) {
 }
 
 export default function Items() {
+  const EMPTY_DETAILS = {
+    brand: "",
+    category: "",
+    gender: "",
+    color: "",
+    material: "",
+    fitType: "",
+    occasion: "",
+    closure: "",
+    warranty: "",
+    care: ""
+  };
+  const PRODUCT_DETAIL_OPTIONS = {
+    brand: ["Urban Pace", "Street Core", "Pro Motion", "Courtline", "Trail Guard", "SwiftEase", "PowerCore", "Ocean Step", "Cloud Step", "Velocity Gear", "Retro Vault", "Sales Chat Essentials"],
+    category: ["Running Shoes", "Sneakers", "Casual Shoes", "Canvas Shoes", "Training Shoes", "Comfort Shoes", "Boots", "High-Top Sneakers"],
+    gender: ["Men", "Women", "Unisex"],
+    color: ["Black", "White", "Black/White", "Blue/Gray", "Brown", "Gray", "Red/Black", "Navy Blue", "Neon/Black", "Green/White"],
+    material: ["Synthetic Leather", "Breathable Mesh", "Engineered Mesh", "PU + Rubber Sole", "Water-Resistant Synthetic", "Knit Fabric", "Synthetic Mesh", "Canvas", "Foam + Knit", "Mesh + TPU"],
+    fitType: ["Regular Fit", "Sport Fit", "Performance Fit", "Comfort Fit", "Stable Fit", "Athletic Fit", "Ankle Support Fit"],
+    occasion: ["Daily Wear", "Running", "Sports", "Streetwear", "Casual", "Hiking", "Gym & Training", "Office & Daily"],
+    closure: ["Lace-Up", "Slip-On", "Velcro"],
+    warranty: ["No Warranty", "1 Month", "3 Months", "6 Months", "12 Months"],
+    care: ["Wipe with dry cloth", "Hand wash gently", "Use soft brush for cleaning", "Clean with damp cloth", "Dry clean preferred", "Hand wash only", "Use dry brush for dust", "Spot clean only", "Wipe and air dry", "Do not machine wash", "Clean with soft cloth"]
+  };
+
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState("manual"); // manual | web
   const [busy, setBusy] = useState(false);
@@ -55,6 +79,7 @@ export default function Items() {
   const [price, setPrice] = useState("");
   const [salePrice, setSalePrice] = useState("");
   const [sizes, setSizes] = useState([{ size: "", stock: "" }]);
+  const [details, setDetails] = useState(EMPTY_DETAILS);
 
   // Manual uploads
   const [imagesFiles, setImagesFiles] = useState([]);
@@ -107,6 +132,7 @@ export default function Items() {
     setPrice("");
     setSalePrice("");
     setSizes([{ size: "", stock: "" }]);
+    setDetails(EMPTY_DETAILS);
     setImagesFiles([]);
     setWebUrl("");
     setWebDraft(null);
@@ -141,6 +167,7 @@ export default function Items() {
     setDescription(item?.description || "");
     setPrice(item?.prices?.price || "");
     setSalePrice(item?.prices?.salePrice || "");
+    setDetails({ ...EMPTY_DETAILS, ...(item?.details || {}) });
 
     setSizes(
       Array.isArray(item?.sizes) && item.sizes.length
@@ -206,6 +233,7 @@ export default function Items() {
       fd.append("description", description);
       fd.append("price", price);
       fd.append("salePrice", salePrice);
+      fd.append("detailsJson", JSON.stringify(details));
       fd.append(
         "sizesJson",
         JSON.stringify(
@@ -294,6 +322,7 @@ export default function Items() {
         productName,
         description,
         prices: { price, salePrice },
+        details,
         sizes: sizes
           .map((s) => ({ size: s.size?.trim(), stock: Number(s.stock || 0) }))
           .filter((s) => s.size),
@@ -633,6 +662,42 @@ export default function Items() {
               </label>
 
               <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
+                <div className="text-sm font-semibold text-zinc-900">Product details</div>
+                <div className="mt-3 grid gap-3 md:grid-cols-2">
+                  {[
+                    ["brand", "Brand"],
+                    ["category", "Category"],
+                    ["gender", "Gender"],
+                    ["color", "Color"],
+                    ["material", "Material"],
+                    ["fitType", "Fit type"],
+                    ["occasion", "Occasion"],
+                    ["closure", "Closure"],
+                    ["warranty", "Warranty"],
+                    ["care", "Care"]
+                  ].map(([key, label]) => (
+                    <label key={key} className="space-y-1">
+                      <div className="text-xs font-medium text-zinc-700">{label}</div>
+                      <select
+                        className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                        value={details[key] || ""}
+                        onChange={(e) =>
+                          setDetails((prev) => ({ ...prev, [key]: e.target.value }))
+                        }
+                      >
+                        <option value="">{`Select ${label}`}</option>
+                        {(PRODUCT_DETAIL_OPTIONS[key] || []).map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <div className="text-sm font-semibold text-zinc-900">
@@ -832,6 +897,42 @@ export default function Items() {
                       onChange={(e) => setDescription(e.target.value)}
                     />
                   </label>
+
+                  <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
+                    <div className="text-sm font-semibold text-zinc-900">Product details</div>
+                    <div className="mt-3 grid gap-3 md:grid-cols-2">
+                      {[
+                        ["brand", "Brand"],
+                        ["category", "Category"],
+                        ["gender", "Gender"],
+                        ["color", "Color"],
+                        ["material", "Material"],
+                        ["fitType", "Fit type"],
+                        ["occasion", "Occasion"],
+                        ["closure", "Closure"],
+                        ["warranty", "Warranty"],
+                        ["care", "Care"]
+                      ].map(([key, label]) => (
+                        <label key={key} className="space-y-1">
+                          <div className="text-xs font-medium text-zinc-700">{label}</div>
+                          <select
+                            className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                            value={details[key] || ""}
+                            onChange={(e) =>
+                              setDetails((prev) => ({ ...prev, [key]: e.target.value }))
+                            }
+                          >
+                            <option value="">{`Select ${label}`}</option>
+                            {(PRODUCT_DETAIL_OPTIONS[key] || []).map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
 
                   <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
                     <div className="flex items-center justify-between gap-3">
