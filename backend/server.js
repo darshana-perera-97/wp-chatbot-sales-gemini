@@ -918,6 +918,7 @@ app.get("/api/orders", async (req, res) => {
 });
 
 let whatsappClientRef = null;
+let whatsappPresenceKeepAlive = null;
 let aiAutoReplyEnabled = true;
 const conversationFlowState = new Map();
 
@@ -2321,23 +2322,42 @@ function attachIncomingMessageLogger(whatsapp) {
 }
 
 function startOnlinePresenceKeepAlive(whatsapp) {
+  let timer = null;
+
   const setAvailable = async () => {
     try {
-      if (typeof whatsapp.sendPresenceAvailable === "function") {
-        await whatsapp.sendPresenceAvailable();
-      }
+      if (typeof whatsapp.sendPresenceAvailable !== "function") return;
+      await whatsapp.sendPresenceAvailable();
     } catch (err) {
-      console.error("Failed to set WhatsApp presence available:", err?.message || err);
+      const msg = err?.message || String(err);
+      // During WhatsApp Web navigation/reloads Puppeteer can temporarily detach frames.
+      // These are transient and should not spam logs every 25s.
+      if (msg.includes("detached Frame")) return;
+      console.error("Failed to set WhatsApp presence available:", msg);
     }
   };
 
-  // Set presence once on start and refresh periodically.
-  setAvailable();
-  const timer = setInterval(setAvailable, 25 * 1000);
+  const start = () => {
+    // Avoid multiple intervals if `ready` fires more than once.
+    if (timer) return;
+    setAvailable();
+    timer = setInterval(setAvailable, 25 * 1000);
+  };
 
-  whatsapp.on("disconnected", () => {
+  const stop = () => {
+    if (!timer) return;
     clearInterval(timer);
-  });
+    timer = null;
+  };
+
+  // Only start the keep-alive loop after the client is ready (frames should exist).
+  whatsapp.on("ready", start);
+  whatsapp.on("disconnected", stop);
+
+  // If the client was already `ready` before we attached handlers, start immediately.
+  if (whatsapp?.info) start();
+
+  return { stop };
 }
 
 // Start WhatsApp Web client immediately when backend starts.
@@ -2350,9 +2370,52 @@ if (process.env.WHATSAPP === "0") {
   const whatsapp = startWhatsAppClient();
   whatsappClientRef = whatsapp;
   attachIncomingMessageLogger(whatsapp);
-  startOnlinePresenceKeepAlive(whatsapp);
+  whatsappPresenceKeepAlive = startOnlinePresenceKeepAlive(whatsapp);
   whatsappStarted = true;
   console.log("WhatsApp client started.");
+
+  // Hourly refresh of the WhatsApp connection (without restarting PM2/backend).
+  // Note: this will briefly reconnect WhatsApp, but it won't stop the server process.
+  const refreshMinutes = Number(process.env.WHATSAPP_REFRESH_MINUTES) || 60;
+  const refreshMs = refreshMinutes * 60 * 1000;
+  let refreshing = false;
+
+  async function refreshWhatsAppConnection() {
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      console.log(`[WhatsApp] Hourly connection refresh (${refreshMinutes} min).`);
+
+      // Stop keep-alive timer on the old client to prevent spurious calls.
+      whatsappPresenceKeepAlive?.stop();
+      whatsappPresenceKeepAlive = null;
+
+      if (whatsappClientRef) {
+        try {
+          await whatsappClientRef.destroy();
+        } catch (err) {
+          // destroy can throw during navigation/reload; it's safe to ignore.
+          console.warn("[WhatsApp] destroy() failed during refresh:", err?.message || err);
+        }
+      }
+
+      const whatsapp = startWhatsAppClient();
+      whatsappClientRef = whatsapp;
+      attachIncomingMessageLogger(whatsapp);
+      whatsappPresenceKeepAlive = startOnlinePresenceKeepAlive(whatsapp);
+      whatsappStarted = true;
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  if (refreshMinutes > 0) {
+    setInterval(() => {
+      refreshWhatsAppConnection().catch((err) =>
+        console.error("[WhatsApp] Hourly refresh failed:", err?.message || err)
+      );
+    }, refreshMs);
+  }
 }
 
 app.listen(PORT, () => {
