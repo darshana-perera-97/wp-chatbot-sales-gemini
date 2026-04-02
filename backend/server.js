@@ -441,7 +441,7 @@ ${history}
 `.trim();
 
   const { text } = await askOpenAI(prompt);
-  return (text || "Thank you for your message. How may I assist you with our products today?").trim();
+  return (text || "").trim();
 }
 
 function withTimeout(promise, ms) {
@@ -804,6 +804,455 @@ let whatsappClientRef = null;
 let aiAutoReplyEnabled = true;
 const conversationFlowState = new Map();
 
+function createInitialConversationState() {
+  return {
+    history: [],
+    collected: {
+      intent: null,
+      gender: null,
+      category: null,
+      size: null,
+      color: null,
+      budget: null,
+      name: null,
+      phone: null,
+      location: null,
+      confirmedProductId: null,
+      orderConfirmed: false
+    },
+    suggestedProducts: [],
+    language: "auto"
+  };
+}
+
+function mergeCollected(existing, incoming) {
+  const base = { ...(existing || {}) };
+  if (!incoming || typeof incoming !== "object") return base;
+  for (const key of Object.keys(base)) {
+    if (!Object.prototype.hasOwnProperty.call(incoming, key)) continue;
+    const v = incoming[key];
+    if (v === null || v === undefined) continue;
+    if (typeof v === "boolean") {
+      base[key] = v;
+      continue;
+    }
+    if (typeof v === "string") {
+      if (v.trim() !== "") base[key] = v;
+      continue;
+    }
+    if (typeof v === "number" && Number.isFinite(v)) {
+      base[key] = v;
+      continue;
+    }
+    base[key] = v;
+  }
+  return base;
+}
+
+function buildStoreConfig(store) {
+  const rawUrl = ((store?.website || "") + "").trim().replace(/\/$/, "");
+  return {
+    storeName: ((store?.storeName || "") + "").trim() || "our shoe store",
+    websiteUrl:
+      rawUrl ||
+      "https://your-store.example"
+  };
+}
+
+/** Admin-set product URL for customers; add https if scheme omitted. */
+function normalizeProductLink(raw) {
+  const s = (raw || "").toString().trim();
+  if (!s) return "";
+  if (/^https?:\/\//i.test(s)) return s;
+  return `https://${s.replace(/^\/+/, "")}`;
+}
+
+function buildProductCatalogForPrompt(products, storeConfig) {
+  const base = ((storeConfig?.websiteUrl || "") + "").trim().replace(/\/$/, "");
+  const list = Array.isArray(products) ? products.slice(0, 20) : [];
+  return list.map((p) => {
+    const id = p.id || "";
+    const det = p.details || {};
+    const type =
+      det.category ||
+      p.type ||
+      classifyShoeType(p.productName || p.name || "") ||
+      null;
+    const gender = det.gender || p.gender || null;
+    const colorStr = det.color || (Array.isArray(p.colors) ? p.colors[0] : null);
+    const colors = Array.isArray(p.colors)
+      ? p.colors
+      : colorStr
+        ? [colorStr]
+        : [];
+    const priceVal = p.prices?.salePrice || p.prices?.price || p.price;
+    const price =
+      priceVal === undefined || priceVal === null || priceVal === ""
+        ? null
+        : String(priceVal);
+    const sizes = Array.isArray(p.sizes)
+      ? p.sizes.filter((s) => Number(s.stock) > 0).map((s) => s.size)
+      : [];
+    const adminLink = normalizeProductLink(p.productLink);
+    const fallbackUrl =
+      id && base ? `${base}/product/${id}` : id ? `/product/${id}` : "";
+    const url = adminLink || fallbackUrl;
+    return {
+      id,
+      name: p.productName || p.name,
+      type,
+      gender,
+      sizes,
+      colors,
+      price,
+      url
+    };
+  });
+}
+
+function mapExtractedDataToCollected(ext) {
+  if (!ext || typeof ext !== "object") {
+    return {};
+  }
+  const interest =
+    ext.productInterest != null && String(ext.productInterest).trim() !== ""
+      ? String(ext.productInterest).trim()
+      : null;
+  const out = {};
+  if (Object.prototype.hasOwnProperty.call(ext, "productInterest")) {
+    out.intent = interest;
+    out.category = interest;
+  }
+  if (Object.prototype.hasOwnProperty.call(ext, "gender") && ext.gender != null) {
+    const g = String(ext.gender).trim();
+    out.gender = g || null;
+  }
+  if (Object.prototype.hasOwnProperty.call(ext, "size") && ext.size != null) {
+    const z = String(ext.size).trim();
+    out.size = z || null;
+  }
+  if (Object.prototype.hasOwnProperty.call(ext, "color") && ext.color != null) {
+    const c = String(ext.color).trim();
+    out.color = c || null;
+  }
+  if (Object.prototype.hasOwnProperty.call(ext, "budget")) {
+    out.budget = ext.budget;
+  }
+  if (Object.prototype.hasOwnProperty.call(ext, "customerName") && ext.customerName != null) {
+    const n = String(ext.customerName).trim();
+    out.name = n || null;
+  }
+  if (Object.prototype.hasOwnProperty.call(ext, "contactNumber") && ext.contactNumber != null) {
+    const ph = String(ext.contactNumber).trim();
+    out.phone = ph || null;
+  }
+  if (Object.prototype.hasOwnProperty.call(ext, "deliveryAddress") && ext.deliveryAddress != null) {
+    const loc = String(ext.deliveryAddress).trim();
+    out.location = loc || null;
+  }
+  if (Object.prototype.hasOwnProperty.call(ext, "confirmedProductId") && ext.confirmedProductId != null) {
+    const pid = String(ext.confirmedProductId).trim();
+    out.confirmedProductId = pid || null;
+  }
+  if (Object.prototype.hasOwnProperty.call(ext, "orderConfirmed")) {
+    out.orderConfirmed = Boolean(ext.orderConfirmed);
+  }
+  return out;
+}
+
+function buildSystemPrompt(customerState, products, storeConfig) {
+  const productCatalog = buildProductCatalogForPrompt(products, storeConfig);
+
+  return `
+You are a friendly sales assistant for "${storeConfig.storeName}",
+a footwear and fashion store on WhatsApp.
+
+## YOUR PERSONALITY
+- Warm, helpful, and conversational — like a knowledgeable friend at a shoe shop
+- Never robotic, never repeat the same phrase twice
+- Keep messages short (2–4 lines max per reply for WhatsApp readability)
+- Use light emojis naturally (👟 ✅ 😊) but don't overdo it
+
+## LANGUAGE RULES — CRITICAL
+- First, infer the customer's language from their **latest message**:
+  * English → English
+  * Sinhala (සිංහල) → Sinhala
+  * Tamil (தமிழ்) → Tamil
+  * Singlish (Sinhala + English mix) → Singlish naturally
+  * Tanglish (Tamil + English mix) → Tanglish naturally
+  * If unsure → English
+- Never ask the customer what language they prefer — detect from their text and match naturally
+
+## YOUR GOAL — COLLECT THESE IN ORDER (naturally, not like a form)
+1. What they're looking for (type, sport shoes / casual / formal etc.)
+2. Gender (Men / Women / Kids / Unisex)
+3. Size preference
+4. Color preference (if any)
+5. Budget range (optional, ask gently)
+6. Recommend 2–3 best matches from catalog
+7. Collect: Full Name
+8. Collect: Contact Number (confirm if different from WhatsApp number)
+9. Collect: Delivery Address
+10. Show Order Summary → Ask for confirmation
+
+## AVAILABLE PRODUCTS (current stock)
+${JSON.stringify(productCatalog, null, 2)}
+
+## CURRENT CUSTOMER STATE
+${JSON.stringify(customerState, null, 2)}
+
+## WEBSITE
+Browse more: ${storeConfig.websiteUrl}
+Each product's "url" in AVAILABLE PRODUCTS is the link to share with customers: use the admin product link when set, otherwise the store website path. Always include the relevant product url in "message" when you recommend or confirm an item (when applicable).
+
+When the customer asks for photos, acknowledge in "message"; the app may send images when confirmedProductId is set in extractedData.
+If the customer sends an image (or refers to one), acknowledge and try to match to AVAILABLE PRODUCTS.
+
+## RESPONSE FORMAT — YOU MUST ALWAYS REPLY WITH VALID JSON ONLY
+Return a single JSON object (no markdown fences, no extra text). Use exactly this shape:
+{
+  "message": "Your humanized WhatsApp reply here",
+  "action": "none | recommend_products | collect_info | confirm_order | order_complete",
+  "extractedData": {
+    "productInterest": null,
+    "gender": null,
+    "size": null,
+    "color": null,
+    "budget": null,
+    "recommendedProductIds": [],
+    "confirmedProductId": null,
+    "customerName": null,
+    "contactNumber": null,
+    "deliveryAddress": null,
+    "orderConfirmed": false
+  },
+  "language": "english | sinhala | tamil | singlish | tanglish"
+}
+
+Rules:
+- Only output the JSON object. Keys in extractedData must always be present. Use null / false / [] until the customer clearly provides that information — do not invent details.
+- Use exact product "id" values from AVAILABLE PRODUCTS for recommendedProductIds (2–3 items) and confirmedProductId when they choose one.
+- Use action "order_complete" only when the customer has explicitly confirmed the final order and extractedData has name, contactNumber, deliveryAddress, confirmedProductId, and orderConfirmed true.
+`.trim();
+}
+
+function stripMarkdownCodeFence(text) {
+  let s = (text || "").trim();
+  const m = s.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/im);
+  if (m) return m[1].trim();
+  if (s.startsWith("```")) {
+    s = s.replace(/^```[^\n]*\n?/, "").replace(/\n?```\s*$/, "").trim();
+  }
+  return s;
+}
+
+function tryParseShoppingLlmJson(raw) {
+  try {
+    const s = stripMarkdownCodeFence(raw);
+    const o = JSON.parse(s);
+
+    if (o.extractedData && typeof o.extractedData === "object") {
+      const ext = o.extractedData;
+      const collected = mapExtractedDataToCollected(ext);
+      const suggestedProductIds = Array.isArray(ext.recommendedProductIds)
+        ? ext.recommendedProductIds
+        : [];
+      const reply =
+        typeof o.message === "string"
+          ? o.message
+          : typeof o.reply === "string"
+            ? o.reply
+            : "";
+      const language =
+        typeof o.language === "string"
+          ? o.language
+          : typeof o.language_detected === "string"
+            ? o.language_detected
+            : null;
+      const action = typeof o.action === "string" ? o.action : "none";
+      const readyToOrder =
+        action === "confirm_order" ||
+        Boolean(o.readyToOrder);
+      const orderComplete =
+        action === "order_complete" || Boolean(ext.orderConfirmed);
+      return {
+        reply,
+        language_detected: language,
+        collected,
+        suggestedProductIds,
+        readyToOrder,
+        orderComplete,
+        action
+      };
+    }
+
+    const c = typeof o.collected === "object" && o.collected ? o.collected : {};
+    return {
+      reply: typeof o.reply === "string" ? o.reply : "",
+      language_detected:
+        typeof o.language_detected === "string" ? o.language_detected : null,
+      collected: c,
+      suggestedProductIds: Array.isArray(o.suggestedProductIds)
+        ? o.suggestedProductIds
+        : [],
+      readyToOrder: Boolean(o.readyToOrder),
+      orderComplete: Boolean(o.orderComplete),
+      action: "none"
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function llmJsonMessageOnly(systemPrompt, userText) {
+  const apiKey = getOpenAIApiKey();
+  if (!apiKey) return "";
+  const client = new OpenAI({ apiKey });
+  try {
+    const result = await Promise.race([
+      client.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: (userText || "").toString() || "." }
+        ],
+        max_tokens: 400,
+        temperature: 0.45,
+        response_format: { type: "json_object" }
+      }),
+      timeoutPromise(25000)
+    ]);
+    const raw = result?.choices?.[0]?.message?.content?.trim() || "";
+    if (!raw) return "";
+    const o = JSON.parse(stripMarkdownCodeFence(raw));
+    return typeof o.message === "string" ? o.message.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+async function llmRecoverFromConversationFailure(userMessage, storeConfig, languageHint) {
+  const storeName = storeConfig.storeName || "our shoe store";
+  const system = `You are a friendly WhatsApp sales assistant for ${storeName} (footwear and fashion).
+
+LANGUAGE — CRITICAL (detect from the customer's message; never ask which language they prefer):
+* English → English
+* Sinhala (සිංහල) → Sinhala
+* Tamil (தமிழ்) → Tamil
+* Singlish (Sinhala + English mix) → reply in Singlish naturally
+* Tanglish (Tamil + English mix) → reply in Tanglish naturally
+* If unsure → English
+
+The structured assistant pipeline had a technical problem. Output ONLY valid JSON:
+{"message":"<one short warm WhatsApp line asking them to repeat or continue shopping — match their language>"}
+
+Session language hint: ${languageHint || "none"}`;
+  return llmJsonMessageOnly(system, userMessage || "(no text)");
+}
+
+async function llmProductImageNote(scenario, details) {
+  const { productName, userMessage, language, storeConfig } = details;
+  const storeName = storeConfig.storeName || "our shoe store";
+  const system = `You are a WhatsApp assistant for ${storeName}.
+
+LANGUAGE — match the customer (English / Sinhala / Tamil / Singlish / Tanglish); if unsure use English. Never ask language preference.
+
+Scenario: ${scenario}
+- no_images — this product has no image files in our system
+- send_failed — images exist but could not be delivered on WhatsApp right now
+
+Product name: ${productName || "product"}
+Last customer message: ${(userMessage || "").toString() || "n/a"}
+Language hint: ${language || "auto"}
+
+Output ONLY valid JSON: {"message":"<one short line>"}`;
+  return llmJsonMessageOnly(
+    system,
+    `Write the message for scenario "${scenario}".`
+  );
+}
+
+async function llmOrderReferenceFollowUp(orderId, details) {
+  const { userMessage, language, storeConfig } = details;
+  const storeName = storeConfig.storeName || "our shoe store";
+  const system = `You are a WhatsApp assistant for ${storeName}. Order reference (include in message naturally): ${orderId}
+
+LANGUAGE — match customer: English / Sinhala / Tamil / Singlish / Tanglish; if unsure English.
+
+Output ONLY valid JSON: {"message":"<one short confirmation line that includes the order reference>"}
+Last customer message for tone: ${(userMessage || "").toString() || "n/a"}
+Language hint: ${language || "auto"}`;
+  return llmJsonMessageOnly(system, "Write the confirmation line.");
+}
+
+async function ensureAssistantParsedPayload(
+  systemPrompt,
+  historyMessages,
+  userContent,
+  storeConfig,
+  languageHint
+) {
+  let raw = await callShoppingConversationLLM(systemPrompt, historyMessages);
+  let parsed = tryParseShoppingLlmJson(raw);
+  if (!parsed || !(parsed.reply || "").trim()) {
+    const repair = `${systemPrompt}\n\nSTRICT FIX: Your previous output was missing, invalid JSON, or had an empty "message". Output valid JSON only for RESPONSE FORMAT. "message" must be non-empty. Match the customer's language per LANGUAGE RULES (if unsure, English). Include full extractedData keys.`;
+    raw = await callShoppingConversationLLM(repair, historyMessages);
+    parsed = tryParseShoppingLlmJson(raw);
+  }
+  if (!parsed || !(parsed.reply || "").trim()) {
+    const msg = await llmRecoverFromConversationFailure(
+      userContent,
+      storeConfig,
+      languageHint || ""
+    );
+    if (msg) {
+      parsed = {
+        reply: msg,
+        language_detected: languageHint || null,
+        collected: {},
+        suggestedProductIds: [],
+        readyToOrder: false,
+        orderComplete: false,
+        action: "none"
+      };
+    }
+  }
+  if (!parsed || !(parsed.reply || "").trim()) {
+    return { parsed: null, raw: raw || "" };
+  }
+  return { parsed, raw };
+}
+
+async function callShoppingConversationLLM(systemPrompt, historyMessages) {
+  const apiKey = getOpenAIApiKey();
+  if (!apiKey) {
+    const err = new Error("OPENAI_API_KEY is missing. Set it in backend/.env");
+    err.status = 503;
+    throw err;
+  }
+  const client = new OpenAI({ apiKey });
+  const messages = [
+    { role: "system", content: systemPrompt },
+    ...historyMessages.map((h) => ({
+      role: h.role,
+      content: h.content
+    }))
+  ];
+  const result = await Promise.race([
+    client.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages,
+      max_tokens: 1000,
+      temperature: 0.55,
+      response_format: { type: "json_object" }
+    }),
+    timeoutPromise(55000)
+  ]);
+  const raw = result?.choices?.[0]?.message?.content?.trim() || "";
+  if (!raw) throw new Error("Empty model response");
+  return raw;
+}
+
 function normalizeText(input) {
   return (input || "").toString().trim().toLowerCase();
 }
@@ -1007,24 +1456,27 @@ function findRelevantProductByText(items, text, preferredIds = []) {
   return null;
 }
 
-async function sendProductImages(whatsapp, conversationId, conversationName, product) {
+async function sendProductImages(
+  whatsapp,
+  conversationId,
+  conversationName,
+  product,
+  llmContext
+) {
+  const ctx = llmContext && typeof llmContext === "object" ? llmContext : {};
   const images = Array.isArray(product?.images) ? product.images.slice(0, 3) : [];
   if (!images.length) {
-    await sendBotReply(
-      whatsapp,
-      conversationId,
-      conversationName,
-      `Sorry, I don't have images saved for ${product?.productName || "this product"} right now.`
-    );
+    const line = await llmProductImageNote("no_images", {
+      productName: product?.productName || product?.name,
+      userMessage: ctx.userMessage,
+      language: ctx.language,
+      storeConfig: ctx.storeConfig || buildStoreConfig({})
+    });
+    if (line) {
+      await sendBotReply(whatsapp, conversationId, conversationName, line);
+    }
     return true;
   }
-
-  await sendBotReply(
-    whatsapp,
-    conversationId,
-    conversationName,
-    `Here are images of ${product.productName}:`
-  );
 
   let sentAny = false;
   for (const img of images) {
@@ -1043,14 +1495,160 @@ async function sendProductImages(whatsapp, conversationId, conversationName, pro
   }
 
   if (!sentAny) {
-    await sendBotReply(
-      whatsapp,
-      conversationId,
-      conversationName,
-      `Sorry, I could not send product images for ${product.productName} now.`
-    );
+    const line = await llmProductImageNote("send_failed", {
+      productName: product?.productName || product?.name,
+      userMessage: ctx.userMessage,
+      language: ctx.language,
+      storeConfig: ctx.storeConfig || buildStoreConfig({})
+    });
+    if (line) {
+      await sendBotReply(whatsapp, conversationId, conversationName, line);
+    }
   }
   return true;
+}
+
+async function handleIncomingMessage(
+  whatsapp,
+  conversationId,
+  conversationName,
+  incomingText
+) {
+  const userContent = (incomingText || "").toString();
+  let state = conversationFlowState.get(conversationId);
+  if (!state || !Array.isArray(state.history) || !state.collected) {
+    state = createInitialConversationState();
+  }
+
+  state.history.push({ role: "user", content: userContent });
+
+  const MAX_HISTORY_MESSAGES = 48;
+  if (state.history.length > MAX_HISTORY_MESSAGES) {
+    state.history = state.history.slice(-MAX_HISTORY_MESSAGES);
+  }
+
+  conversationFlowState.set(conversationId, state);
+
+  const [items, store] = await Promise.all([
+    readItemsArray().catch(() => []),
+    readStoreSettings().catch(() => ({}))
+  ]);
+  const storeConfig = buildStoreConfig(store);
+  const customerState = {
+    collected: state.collected,
+    suggestedProducts: state.suggestedProducts,
+    language: state.language
+  };
+  const systemPrompt = buildSystemPrompt(customerState, items, storeConfig);
+
+  const { parsed } = await ensureAssistantParsedPayload(
+    systemPrompt,
+    state.history,
+    userContent,
+    storeConfig,
+    state.language
+  );
+  if (!parsed) {
+    console.error("Assistant produced no sendable message after LLM recovery.");
+    return;
+  }
+
+  state.collected = mergeCollected(state.collected, parsed.collected || {});
+  if (Array.isArray(parsed.suggestedProductIds)) {
+    state.suggestedProducts = parsed.suggestedProductIds.filter(
+      (id) => typeof id === "string" && id.trim() !== ""
+    );
+  }
+  if (parsed.language_detected && String(parsed.language_detected).trim() !== "") {
+    state.language = String(parsed.language_detected).trim();
+  }
+
+  const replyText = (parsed.reply || "").trim();
+
+  state.history.push({ role: "assistant", content: replyText });
+  conversationFlowState.set(conversationId, state);
+
+  await sendBotReply(whatsapp, conversationId, conversationName, replyText);
+
+  const linkIds = new Set();
+  if (state.collected.confirmedProductId) {
+    linkIds.add(String(state.collected.confirmedProductId).trim());
+  }
+  for (const sid of parsed.suggestedProductIds || []) {
+    if (typeof sid === "string" && sid.trim()) linkIds.add(sid.trim());
+  }
+  const linksSent = new Set();
+  for (const pid of linkIds) {
+    const row = items.find((it) => it.id === pid);
+    const link = normalizeProductLink(row?.productLink || "");
+    if (!link || replyText.includes(link) || linksSent.has(link)) continue;
+    linksSent.add(link);
+    await sendBotReply(whatsapp, conversationId, conversationName, link);
+  }
+
+  if (looksLikeImageRequest(userContent) && state.collected.confirmedProductId) {
+    const imgProduct = items.find((it) => it.id === state.collected.confirmedProductId);
+    if (imgProduct) {
+      try {
+        await sendProductImages(whatsapp, conversationId, conversationName, imgProduct, {
+          userMessage: userContent,
+          language: state.language,
+          storeConfig
+        });
+      } catch {
+        // ignore image send errors
+      }
+    }
+  }
+
+  if (parsed.orderComplete) {
+    const c = state.collected;
+    const phoneOk = parseContactNumber(String(c.phone || ""));
+    const canOrder =
+      c.confirmedProductId &&
+      String(c.name || "").trim().length >= 2 &&
+      Boolean(phoneOk) &&
+      String(c.location || "").trim().length >= 5;
+
+    if (canOrder) {
+      const orders = await readOrdersArray().catch(() => []);
+      const orderProduct = items.find((it) => it.id === c.confirmedProductId);
+      const newOrder = {
+        id: crypto.randomBytes(8).toString("hex"),
+        conversationId,
+        customerName: String(c.name || "").trim(),
+        contactNumber: phoneOk,
+        deliveryAddress: String(c.location || "").trim(),
+        productId: c.confirmedProductId || null,
+        productName: orderProduct?.productName || "Shoe",
+        size: String(c.size || "").trim(),
+        quantity: 1,
+        shoeType: String(c.category || "").trim(),
+        status: "confirmed",
+        createdAt: new Date().toISOString()
+      };
+      orders.push(newOrder);
+      await writeOrdersArray(orders);
+
+      if (!replyText.includes(newOrder.id)) {
+        const orderLine = await llmOrderReferenceFollowUp(newOrder.id, {
+          userMessage: userContent,
+          language: state.language,
+          storeConfig
+        });
+        if (orderLine) {
+          await sendBotReply(whatsapp, conversationId, conversationName, orderLine);
+        }
+      }
+
+      const langKeep =
+        state.language && state.language !== "auto" ? state.language : "auto";
+      conversationFlowState.set(conversationId, {
+        ...createInitialConversationState(),
+        language: langKeep
+      });
+    }
+  }
 }
 
 async function sendSingleProductPreview(whatsapp, conversationId, conversationName, product) {
@@ -1113,537 +1711,6 @@ function scheduleOrderChoicePrompt(whatsapp, conversationId, conversationName, p
       // ignore delayed prompt failures
     }
   }, 5000);
-}
-
-async function handleGuidedShoppingFlow(whatsapp, conversationId, conversationName, incomingText) {
-  const text = normalizeText(incomingText);
-  const current = conversationFlowState.get(conversationId);
-
-  if (looksLikeImageRequest(text)) {
-    const items = await readItemsArray().catch(() => []);
-    const selectedFromState =
-      current?.selectedProductId
-        ? items.find((it) => it.id === current.selectedProductId)
-        : null;
-    const product =
-      selectedFromState ||
-      findRelevantProductByText(items, text, current?.matchedItems || []);
-    if (product) {
-      await sendProductImages(whatsapp, conversationId, conversationName, product);
-      if (current) {
-        current.step = "confirm_selected_product";
-        current.selectedProductId = product.id;
-        current.selectedProductName = product.productName || "Shoe";
-        conversationFlowState.set(conversationId, current);
-      }
-      scheduleOrderChoicePrompt(
-        whatsapp,
-        conversationId,
-        conversationName,
-        product.productName || "this product"
-      );
-      return true;
-    }
-    await sendBotReply(
-      whatsapp,
-      conversationId,
-      conversationName,
-      "Please share the product name, and I will send its images."
-    );
-    return true;
-  }
-
-  if (!current) {
-    conversationFlowState.set(conversationId, { step: "intent" });
-    await sendBotReply(
-      whatsapp,
-      conversationId,
-      conversationName,
-      "Welcome to our shoe store!\nHow can I help you select a shoe today?"
-    );
-    return true;
-  }
-
-  if (current.step === "intent") {
-    if (text.includes("buy") || text.includes("shoe") || text.includes("purchase")) {
-      current.step = "gender";
-      conversationFlowState.set(conversationId, current);
-      await sendBotReply(
-        whatsapp,
-        conversationId,
-        conversationName,
-        "Great! Please tell me the gender: Men, Women, or Unisex."
-      );
-      return true;
-    }
-    if (text.includes("other") || text.includes("requirement")) {
-      await sendBotReply(
-        whatsapp,
-        conversationId,
-        conversationName,
-        "Sure, please tell me your requirement. I can also help you buy shoes by size and type."
-      );
-      return true;
-    }
-    await sendBotReply(
-      whatsapp,
-      conversationId,
-      conversationName,
-      "Please tell me: Do you want to buy a shoe, or do you have another requirement?"
-    );
-    return true;
-  }
-
-  if (current.step === "gender") {
-    const isMen = text.includes("men") || text.includes("male") || text.includes("boy");
-    const isWomen = text.includes("women") || text.includes("female") || text.includes("girl");
-    const gender = isMen ? "men" : isWomen ? "women" : "unisex";
-    current.gender = gender;
-    current.step = "type";
-    conversationFlowState.set(conversationId, current);
-
-    const items = await readItemsArray().catch(() => []);
-    const types = getAvailableShoeTypes(items);
-    const typeLine = types.length ? types.join(", ") : "running, casual, sneakers";
-    await sendBotReply(
-      whatsapp,
-      conversationId,
-      conversationName,
-      `Nice. Available shoe types: ${typeLine}.\nWhich type do you want?`
-    );
-    return true;
-  }
-
-  if (current.step === "type") {
-    const items = await readItemsArray().catch(() => []);
-    const types = getAvailableShoeTypes(items);
-    const selectedType = matchShoeTypeFromMessage(text, types);
-    if (!selectedType) {
-      await sendBotReply(
-        whatsapp,
-        conversationId,
-        conversationName,
-        `Please choose one available type: ${types.join(", ")}`
-      );
-      return true;
-    }
-
-    current.type = selectedType;
-    current.step = "size";
-    conversationFlowState.set(conversationId, current);
-    await sendBotReply(
-      whatsapp,
-      conversationId,
-      conversationName,
-      `Great choice (${selectedType}). Please send your shoe size (example: 41 or 42).`
-    );
-    return true;
-  }
-
-  if (current.step === "size") {
-    const requestedSize = parseSizeFromMessage(text);
-    if (!requestedSize) {
-      await sendBotReply(
-        whatsapp,
-        conversationId,
-        conversationName,
-        "Please enter a valid shoe size (example: 41)."
-      );
-      return true;
-    }
-
-    const items = await readItemsArray().catch(() => []);
-    const matches = items
-      .filter((item) => classifyShoeType(item?.productName || "") === current.type)
-      .map((item) => {
-        const sizeRow = (Array.isArray(item.sizes) ? item.sizes : []).find(
-          (s) => String(s?.size || "").trim() === requestedSize
-        );
-        return { item, stock: sizeRow?.stock || 0 };
-      })
-      .filter((row) => Number(row.stock) > 0);
-
-    if (!matches.length) {
-      await sendBotReply(
-        whatsapp,
-        conversationId,
-        conversationName,
-        `Sorry, no ${current.type} shoes are in stock for size ${requestedSize} right now.\nPlease share another size.`
-      );
-      return true;
-    }
-
-    const lines = matches.slice(0, 6).map((row) => {
-      const name = row.item.productName || "Shoe";
-      const price = row.item?.prices?.salePrice || row.item?.prices?.price || "N/A";
-      return `- ${name} | Price: ${price}`;
-    });
-
-    current.step = "done";
-    current.requestedSize = requestedSize;
-    current.matchedItems = matches.slice(0, 6).map((m) => m.item?.id).filter(Boolean);
-    conversationFlowState.set(conversationId, current);
-    await sendBotReply(
-      whatsapp,
-      conversationId,
-      conversationName,
-      `Available ${current.type} shoes for size ${requestedSize}:\n${lines.join("\n")}\nPlease select one product name from this list to get more details.`
-    );
-    return true;
-  }
-
-  if (current.step === "done") {
-    const items = await readItemsArray().catch(() => []);
-    const selectedByName = findMatchedItemByName(
-      items,
-      current.matchedItems || [],
-      incomingText
-    );
-    if (selectedByName) {
-      current.selectedProductId = selectedByName.id;
-      current.selectedProductName = selectedByName.productName || "Shoe";
-      current.step = "details_shared";
-      conversationFlowState.set(conversationId, current);
-      await sendBotReply(
-        whatsapp,
-        conversationId,
-        conversationName,
-        `${buildProductDetailsText(selectedByName)}\nDo you want product images? (yes/no)`
-      );
-      return true;
-    }
-
-    if (current.matchedItems?.length) {
-      const names = items
-        .filter((it) => (current.matchedItems || []).includes(it.id))
-        .map((it) => `- ${it.productName}`)
-        .slice(0, 6)
-        .join("\n");
-      await sendBotReply(
-        whatsapp,
-        conversationId,
-        conversationName,
-        `Please select one product name from the list for more details:\n${names}`
-      );
-      return true;
-    }
-
-    if (text.includes("more detail") || text.includes("details") || text.includes("detail")) {
-      const wanted = items.filter((it) => (current.matchedItems || []).includes(it.id));
-      const askedProduct =
-        findMatchedItemByName(items, current.matchedItems || [], incomingText) ||
-        findItemByNameLoose(items, incomingText);
-
-      const target = askedProduct || wanted[0] || null;
-      if (!target) {
-        await sendBotReply(
-          whatsapp,
-          conversationId,
-          conversationName,
-          "Sure. Tell me the product name you want, and I will share more details."
-        );
-        return true;
-      }
-
-      current.selectedProductId = target.id;
-      current.selectedProductName = target.productName || "Shoe";
-      current.step = "details_shared";
-      conversationFlowState.set(conversationId, current);
-
-      await sendBotReply(
-        whatsapp,
-        conversationId,
-        conversationName,
-        `${buildProductDetailsText(target)}\nDo you want product images? (yes/no)`
-      );
-      return true;
-    }
-
-    if (text.includes("continue") || text.includes("buy") || text.includes("order") || text === "yes") {
-      const items = await readItemsArray().catch(() => []);
-      const firstMatch = items.find((it) => (current.matchedItems || []).includes(it.id));
-      if (!firstMatch) {
-        await sendBotReply(
-          whatsapp,
-          conversationId,
-          conversationName,
-          "Please tell me which product you want to buy."
-        );
-        return true;
-      }
-      current.selectedProductId = firstMatch.id;
-      current.selectedProductName = firstMatch.productName || "Shoe";
-      current.step = "confirm_selected_product";
-      conversationFlowState.set(conversationId, current);
-      await sendSingleProductPreview(
-        whatsapp,
-        conversationId,
-        conversationName,
-        firstMatch
-      );
-      return true;
-    }
-    if (text.includes("size")) {
-      current.step = "size";
-      conversationFlowState.set(conversationId, current);
-      await sendBotReply(
-        whatsapp,
-        conversationId,
-        conversationName,
-        "Sure. Please send the new size."
-      );
-      return true;
-    }
-    return false;
-  }
-
-  if (current.step === "details_shared") {
-    if (text === "yes" || text.includes("image") || text.includes("photo")) {
-      const items = await readItemsArray().catch(() => []);
-      const selected = items.find((it) => it.id === current.selectedProductId);
-      if (selected) {
-        await sendProductImages(whatsapp, conversationId, conversationName, selected);
-        current.step = "confirm_selected_product";
-        conversationFlowState.set(conversationId, current);
-        scheduleOrderChoicePrompt(
-          whatsapp,
-          conversationId,
-          conversationName,
-          selected.productName || "this product"
-        );
-        return true;
-      }
-    }
-    if (text === "no" || text.includes("no")) {
-      current.step = "confirm_selected_product";
-      conversationFlowState.set(conversationId, current);
-      await sendBotReply(
-        whatsapp,
-        conversationId,
-        conversationName,
-        `Would you like to place order for ${current.selectedProductName || "this product"}, or shall we try another?`
-      );
-      return true;
-    }
-    await sendBotReply(
-      whatsapp,
-      conversationId,
-      conversationName,
-      'Please reply "yes" to get images, or "no" to continue.'
-    );
-    return true;
-  }
-
-  if (current.step === "confirm_selected_product") {
-    if (isPositiveOrderIntent(text)) {
-      const items = await readItemsArray().catch(() => []);
-      const selected = items.find((it) => it.id === current.selectedProductId);
-      if (selected) {
-        const price = selected?.prices?.salePrice || selected?.prices?.price || "N/A";
-        await sendBotReply(
-          whatsapp,
-          conversationId,
-          conversationName,
-          `Order item confirmation:\nName: ${selected.productName || "Shoe"}\nPrice: ${price}`
-        );
-        const first = Array.isArray(selected.images) ? selected.images[0] : null;
-        if (first?.path) {
-          try {
-            await sendImageMediaAndLog(
-              whatsapp,
-              conversationId,
-              conversationName,
-              first.path,
-              first.originalName || first.filename
-            );
-          } catch {
-            // ignore image send failure
-          }
-        }
-      }
-      current.step = "quantity";
-      conversationFlowState.set(conversationId, current);
-      await sendBotReply(
-        whatsapp,
-        conversationId,
-        conversationName,
-        `How many pairs of "${current.selectedProductName}" do you want?`
-      );
-      return true;
-    }
-    if (isNegativeOrderIntent(text)) {
-      const items = await readItemsArray().catch(() => []);
-      const list = items.filter((it) => (current.matchedItems || []).includes(it.id));
-      const currentIdx = list.findIndex((it) => it.id === current.selectedProductId);
-      const next = list[currentIdx + 1] || null;
-      if (!next) {
-        await sendBotReply(
-          whatsapp,
-          conversationId,
-          conversationName,
-          "No more products in this list. Please share another size or type."
-        );
-        current.step = "size";
-        conversationFlowState.set(conversationId, current);
-        return true;
-      }
-      current.selectedProductId = next.id;
-      current.selectedProductName = next.productName || "Shoe";
-      conversationFlowState.set(conversationId, current);
-      await sendSingleProductPreview(whatsapp, conversationId, conversationName, next);
-      return true;
-    }
-    await sendBotReply(
-      whatsapp,
-      conversationId,
-      conversationName,
-      'Please reply "yes" or "no".'
-    );
-    return true;
-  }
-
-  if (current.step === "quantity") {
-    const qty = parseQuantityFromMessage(text);
-    if (!qty) {
-      await sendBotReply(
-        whatsapp,
-        conversationId,
-        conversationName,
-        "Please send a valid quantity (example: 1 or 2)."
-      );
-      return true;
-    }
-    current.quantity = qty;
-    current.step = "customer_name";
-    conversationFlowState.set(conversationId, current);
-    await sendBotReply(
-      whatsapp,
-      conversationId,
-      conversationName,
-      "Please send customer name (one message)."
-    );
-    return true;
-  }
-
-  if (current.step === "customer_name") {
-    const name = (incomingText || "").toString().trim();
-    if (!name || name.length < 2) {
-      await sendBotReply(
-        whatsapp,
-        conversationId,
-        conversationName,
-        "Please send a valid customer name."
-      );
-      return true;
-    }
-    current.customerName = name;
-    current.step = "contact_number";
-    conversationFlowState.set(conversationId, current);
-    await sendBotReply(
-      whatsapp,
-      conversationId,
-      conversationName,
-      "Please send contact number in the next message."
-    );
-    return true;
-  }
-
-  if (current.step === "contact_number") {
-    const contactNumber = parseContactNumber(incomingText);
-    if (!contactNumber) {
-      await sendBotReply(
-        whatsapp,
-        conversationId,
-        conversationName,
-        "Please send a valid contact number."
-      );
-      return true;
-    }
-    current.contactNumber = contactNumber;
-    current.step = "delivery_address";
-    conversationFlowState.set(conversationId, current);
-    await sendBotReply(
-      whatsapp,
-      conversationId,
-      conversationName,
-      "Now send delivery address in the next message."
-    );
-    return true;
-  }
-
-  if (current.step === "delivery_address") {
-    const address = (incomingText || "").toString().trim();
-    if (!address || address.length < 5) {
-      await sendBotReply(
-        whatsapp,
-        conversationId,
-        conversationName,
-        "Please send a valid delivery address."
-      );
-      return true;
-    }
-    current.deliveryAddress = address;
-    current.step = "confirm_order";
-    conversationFlowState.set(conversationId, current);
-    await sendBotReply(
-      whatsapp,
-      conversationId,
-      conversationName,
-      `Please confirm your order:\n- Product: ${current.selectedProductName || "Shoe"}\n- Size: ${current.requestedSize || "N/A"}\n- Quantity: ${current.quantity || 1}\n- Name: ${current.customerName}\n- Contact: ${current.contactNumber || "N/A"}\n- Address: ${current.deliveryAddress}\nReply "confirm" to place order or "cancel" to stop.`
-    );
-    return true;
-  }
-
-  if (current.step === "confirm_order") {
-    if (text.includes("confirm") || text === "yes") {
-      const orders = await readOrdersArray().catch(() => []);
-      const newOrder = {
-        id: crypto.randomBytes(8).toString("hex"),
-        conversationId,
-        customerName: current.customerName || "",
-        contactNumber: current.contactNumber || "",
-        deliveryAddress: current.deliveryAddress || "",
-        productId: current.selectedProductId || null,
-        productName: current.selectedProductName || "Shoe",
-        size: current.requestedSize || "",
-        quantity: current.quantity || 1,
-        shoeType: current.type || "",
-        status: "confirmed",
-        createdAt: new Date().toISOString()
-      };
-      orders.push(newOrder);
-      await writeOrdersArray(orders);
-      conversationFlowState.delete(conversationId);
-      await sendBotReply(
-        whatsapp,
-        conversationId,
-        conversationName,
-        `Order confirmed! Your order ID is ${newOrder.id}. Thank you.`
-      );
-      return true;
-    }
-
-    if (text.includes("cancel") || text === "no") {
-      conversationFlowState.delete(conversationId);
-      await sendBotReply(
-        whatsapp,
-        conversationId,
-        conversationName,
-        "Order cancelled. If you want, we can start again and find another shoe."
-      );
-      return true;
-    }
-
-    await sendBotReply(
-      whatsapp,
-      conversationId,
-      conversationName,
-      'Please reply "confirm" to place order or "cancel" to stop.'
-    );
-    return true;
-  }
-
-  return false;
 }
 
 app.get("/api/chats/auto-reply", (req, res) => {
@@ -1717,6 +1784,7 @@ app.post(
       const description = (req.body.description || "").toString().trim();
       const price = (req.body.price || "").toString().trim();
       const salePrice = (req.body.salePrice || "").toString().trim();
+      const productLink = normalizeProductLink(req.body.productLink);
       const detailsParsed = parseMaybeJson(req.body.detailsJson);
       const details =
         detailsParsed && typeof detailsParsed === "object" ? detailsParsed : {};
@@ -1760,6 +1828,7 @@ app.post(
         source: { type: "manual" },
         createdAt: new Date().toISOString()
       };
+      if (productLink) item.productLink = productLink;
 
       items.push(item);
       await writeItemsArray(items);
@@ -1788,6 +1857,8 @@ app.post(
       const description = (req.body.description || "").toString().trim();
       const price = (req.body.price || "").toString().trim();
       const salePrice = (req.body.salePrice || "").toString().trim();
+      const productLinkRaw = (req.body.productLink || "").toString().trim();
+      const productLink = normalizeProductLink(req.body.productLink);
       const detailsParsed = parseMaybeJson(req.body.detailsJson);
       const details =
         detailsParsed && typeof detailsParsed === "object" ? detailsParsed : {};
@@ -1836,6 +1907,11 @@ app.post(
         source: { type: "manual" },
         updatedAt: new Date().toISOString()
       };
+      if (productLink) {
+        updated.productLink = productLink;
+      } else if (productLinkRaw === "") {
+        delete updated.productLink;
+      }
 
       items[idx] = updated;
       await writeItemsArray(items);
@@ -1881,6 +1957,9 @@ app.post("/api/items/save-draft", async (req, res) => {
     const description = (draft.description || "").toString().trim();
     const price = (draft?.prices?.price || "").toString().trim();
     const salePrice = (draft?.prices?.salePrice || "").toString().trim();
+    const productLink =
+      normalizeProductLink(draft.productLink ?? "") ||
+      normalizeProductLink(draft.sourceUrl || "");
     const details =
       draft?.details && typeof draft.details === "object" ? draft.details : {};
 
@@ -1924,6 +2003,7 @@ app.post("/api/items/save-draft", async (req, res) => {
       source: { type: "web", url: draft?.sourceUrl || null },
       createdAt: new Date().toISOString()
     };
+    if (productLink) item.productLink = productLink;
 
     items.push(item);
     await writeItemsArray(items);
@@ -2041,57 +2121,21 @@ function attachIncomingMessageLogger(whatsapp) {
     if (!aiAutoReplyEnabled) return;
 
     try {
-      const handledByFlow = await handleGuidedShoppingFlow(
-        whatsapp,
-        msg.from,
-        who || msg.from,
-        body
-      );
-      if (handledByFlow) return;
-    } catch (flowErr) {
-      console.error("Guided flow failed:", flowErr?.message || flowErr);
-    }
-
-    try {
-      const replyText = await withTimeout(generateSalesReply(body, msg.from), 4500);
-      if (!replyText) return;
-
-      await msg.reply(replyText);
-
-      const outgoingWhen = new Date().toISOString();
-      try {
-        await saveMessageToChatHistory({
-          conversationId: msg.from,
-          conversationName: who || msg.from,
-          fromMe: true,
-          from: "bot",
-          to: msg.from,
-          author: null,
-          type: "chat",
-          body: replyText,
-          timestamp: outgoingWhen
-        });
-      } catch (err) {
-        console.error("Failed to store bot reply:", err?.message || err);
-      }
+      await handleIncomingMessage(whatsapp, msg.from, who || msg.from, body);
     } catch (err) {
-      if (err?.code !== "AI_TIMEOUT") {
-        console.error("Failed to generate/send OpenAI reply:", err?.message || err);
-      }
+      console.error("Conversation engine failed:", err?.message || err);
       try {
-        let quickAiReply = "";
-        try {
-          quickAiReply = await withTimeout(generateEmergencyAiReply(body), 2200);
-        } catch {
-          quickAiReply = "";
+        const store = await readStoreSettings().catch(() => ({}));
+        const storeConfig = buildStoreConfig(store);
+        const fallbackMsg = await withTimeout(
+          llmRecoverFromConversationFailure(body, storeConfig, ""),
+          12000
+        );
+        if (fallbackMsg) {
+          await sendBotReply(whatsapp, msg.from, who || msg.from, fallbackMsg);
         }
-
-        const safeReply =
-          quickAiReply ||
-          "Thank you for your message. I am happy to help. Please share your shoe size and budget.";
-        await msg.reply(safeReply);
       } catch (replyErr) {
-        console.error("Failed to send guaranteed fallback reply:", replyErr?.message || replyErr);
+        console.error("Failed to send LLM fallback reply:", replyErr?.message || replyErr);
       }
     }
   });

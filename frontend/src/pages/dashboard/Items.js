@@ -76,6 +76,8 @@ export default function Items() {
   // Shared fields (manual + web review)
   const [productName, setProductName] = useState("");
   const [description, setDescription] = useState("");
+  /** Customer-facing product page URL (WhatsApp / chatbot). */
+  const [productLink, setProductLink] = useState("");
   const [price, setPrice] = useState("");
   const [salePrice, setSalePrice] = useState("");
   const [sizes, setSizes] = useState([{ size: "", stock: "" }]);
@@ -129,6 +131,7 @@ export default function Items() {
     setError("");
     setProductName("");
     setDescription("");
+    setProductLink("");
     setPrice("");
     setSalePrice("");
     setSizes([{ size: "", stock: "" }]);
@@ -165,6 +168,7 @@ export default function Items() {
 
     setProductName(item?.productName || "");
     setDescription(item?.description || "");
+    setProductLink(item?.productLink || "");
     setPrice(item?.prices?.price || "");
     setSalePrice(item?.prices?.salePrice || "");
     setDetails({ ...EMPTY_DETAILS, ...(item?.details || {}) });
@@ -187,33 +191,24 @@ export default function Items() {
     setSelectedItem(null);
   };
 
+  const loadItems = async () => {
+    setItemsLoading(true);
+    setItemsError("");
+    try {
+      const res = await fetch(`${API_BASE}/api/items`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || "Failed to load items");
+      setItems(Array.isArray(data?.items) ? data.items : []);
+    } catch (err) {
+      setItemsError(err?.message || "Failed to load items");
+      setItems([]);
+    } finally {
+      setItemsLoading(false);
+    }
+  };
+
   useEffect(() => {
-    let cancelled = false;
-
-    const loadItems = async () => {
-      setItemsLoading(true);
-      setItemsError("");
-      try {
-        const res = await fetch(`${API_BASE}/api/items`);
-        const data = await res.json();
-        if (cancelled) return;
-        if (!res.ok) throw new Error(data?.error || "Failed to load items");
-        setItems(Array.isArray(data?.items) ? data.items : []);
-      } catch (err) {
-        if (cancelled) return;
-        setItemsError(err?.message || "Failed to load items");
-        setItems([]);
-      } finally {
-        if (cancelled) return;
-        setItemsLoading(false);
-      }
-    };
-
     loadItems();
-
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
   const addSizeRow = () => {
@@ -231,6 +226,7 @@ export default function Items() {
       const fd = new FormData();
       fd.append("productName", productName.trim());
       fd.append("description", description);
+      fd.append("productLink", productLink.trim());
       fd.append("price", price);
       fd.append("salePrice", salePrice);
       fd.append("detailsJson", JSON.stringify(details));
@@ -261,6 +257,7 @@ export default function Items() {
 
       setOpen(false);
       setEditItemId(null);
+      await loadItems();
     } catch (err) {
       setError(err?.message || "Save failed");
     } finally {
@@ -294,6 +291,7 @@ export default function Items() {
       );
       setWebImages(Array.isArray(d.images) ? d.images : []);
       setWebDraft(d);
+      setProductLink(webUrl.trim());
     } catch (err) {
       setError(err?.message || "Scrape failed");
     } finally {
@@ -321,6 +319,7 @@ export default function Items() {
         sourceUrl: webUrl,
         productName,
         description,
+        productLink: productLink.trim() || webUrl.trim(),
         prices: { price, salePrice },
         details,
         sizes: sizes
@@ -338,6 +337,7 @@ export default function Items() {
       if (!res.ok) throw new Error(data?.error || "Save failed");
 
       setOpen(false);
+      await loadItems();
     } catch (err) {
       setError(err?.message || "Save failed");
     } finally {
@@ -487,6 +487,19 @@ export default function Items() {
               {selectedItem.description ? (
                 <div className="mt-1 text-sm leading-relaxed text-zinc-600">
                   {selectedItem.description}
+                </div>
+              ) : null}
+              {selectedItem.productLink ? (
+                <div className="mt-3 text-sm">
+                  <div className="font-medium text-zinc-700">Customer product link</div>
+                  <a
+                    href={selectedItem.productLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-1 inline-block break-all text-cyan-700 underline hover:text-cyan-900"
+                  >
+                    {selectedItem.productLink}
+                  </a>
                 </div>
               ) : null}
             </div>
@@ -658,6 +671,23 @@ export default function Items() {
                   className="min-h-[120px] w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <div className="text-sm font-medium text-zinc-700">
+                  Product link (for customers)
+                </div>
+                <div className="text-xs text-zinc-500">
+                  Shown in WhatsApp when this product is suggested or selected. Full URL (https://…). Leave empty to use the store website path only in the bot catalog.
+                </div>
+                <input
+                  className="mt-1 w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                  value={productLink}
+                  onChange={(e) => setProductLink(e.target.value)}
+                  placeholder="https://yourstore.com/products/..."
+                  inputMode="url"
+                  autoComplete="off"
                 />
               </label>
 
@@ -895,6 +925,18 @@ export default function Items() {
                       className="min-h-[120px] w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
                       value={description}
                       onChange={(e) => setDescription(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <div className="text-sm font-medium text-zinc-700">
+                      Product link (for customers)
+                    </div>
+                    <input
+                      className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                      value={productLink}
+                      onChange={(e) => setProductLink(e.target.value)}
+                      placeholder="https://… (defaults to scraped URL if empty)"
                     />
                   </label>
 
