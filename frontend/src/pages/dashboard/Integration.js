@@ -40,36 +40,42 @@ export default function Integration() {
 
     let cancelled = false;
 
-    const load = async () => {
-      setWaLoading(true);
-      setWaError("");
+    const load = async (showLoading) => {
+      if (showLoading) {
+        setWaLoading(true);
+        setWaError("");
+      }
       try {
         const statusRes = await fetch(`${API_BASE}/api/whatsapp/status`);
         const status = await statusRes.json();
 
         if (cancelled) return;
 
+        setWaError("");
         setWaLinked(!!status.linked);
         setWaAccount(status.account || null);
 
         if (!status.linked) {
           const qrRes = await fetch(`${API_BASE}/api/whatsapp/qr`);
           const qrData = await qrRes.json();
-          setWaQr(qrData.qr || null);
-        } else {
+          if (!cancelled) setWaQr(qrData.qr || null);
+        } else if (!cancelled) {
           setWaQr(null);
         }
       } catch (err) {
         if (cancelled) return;
-        setWaError(err?.message || "Failed to load WhatsApp status.");
+        if (showLoading) {
+          setWaError(err?.message || "Failed to load WhatsApp status.");
+        }
       } finally {
-        if (cancelled) return;
-        setWaLoading(false);
+        if (!cancelled && showLoading) setWaLoading(false);
       }
     };
 
-    load();
-    const interval = setInterval(load, 3000);
+    load(true);
+    const interval = setInterval(() => {
+      load(false);
+    }, 3000);
 
     return () => {
       cancelled = true;
@@ -78,18 +84,19 @@ export default function Integration() {
   }, [waModalOpen]);
 
   return (
-    <div className="space-y-5">
-      <div className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm">
-        <h1 className="text-xl font-semibold tracking-tight text-zinc-900 md:text-2xl">
-          Integration
-        </h1>
-        <p className="mt-1 text-sm leading-relaxed text-zinc-500 md:text-base">
-          Connect the channels your customers use.
-        </p>
-      </div>
+    <>
+      <div className="space-y-6">
+        <div className="ds-card p-6 md:p-8">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 md:text-3xl">
+            Integration
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-slate-500 md:text-base">
+            Connect the channels your customers use — starting with WhatsApp Web.
+          </p>
+        </div>
 
-      <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-4">
-        <section className="rounded-xl border border-emerald-200 bg-emerald-50 p-6 shadow-sm">
+        <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-4">
+        <section className="ds-card border-emerald-100 bg-gradient-to-br from-emerald-50/90 to-teal-50/40 p-6 ring-1 ring-emerald-100/80">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-lg font-semibold tracking-tight text-zinc-900">
               WhatsApp integration
@@ -172,15 +179,16 @@ export default function Integration() {
           </div>
         </section>
       </div>
+    </div>
 
       {waModalOpen ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          className="fixed inset-0 z-50 flex h-[100vh] min-h-[100vh] w-full items-center justify-center bg-black/40 px-4 pb-4 pt-0"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-lg overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-zinc-200">
-            <div className="flex items-center justify-between gap-3 border-b border-zinc-200 px-5 py-3">
+          <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-card">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-zinc-900">
                   WhatsApp connection
@@ -249,6 +257,6 @@ export default function Integration() {
           </div>
         </div>
       ) : null}
-    </div>
+    </>
   );
 }

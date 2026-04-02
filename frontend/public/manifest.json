@@ -20,7 +20,7 @@
   ],
   "start_url": ".",
   "display": "standalone",
-  "theme_color": "#0e7490",
+  "theme_color": "#4f46e5",
   "background_color": "#fafafa",
   "description": "Dashboard for WhatsApp shoe sales: chats, orders, items, and analytics."
 }

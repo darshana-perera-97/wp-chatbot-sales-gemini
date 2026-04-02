@@ -58,12 +58,12 @@ export default function Orders() {
   );
 
   return (
-    <div className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm">
-      <h1 className="text-xl font-semibold tracking-tight text-zinc-900 md:text-2xl">
+    <div className="ds-card p-6 md:p-8">
+      <h1 className="text-2xl font-bold tracking-tight text-slate-900 md:text-3xl">
         Orders
       </h1>
-      <p className="mt-1 text-sm leading-relaxed text-zinc-500 md:text-base">
-        Recent customer orders are listed here.
+      <p className="mt-2 text-sm leading-relaxed text-slate-500 md:text-base">
+        Confirmed purchases and fulfillment details from WhatsApp checkout.
       </p>
 
       {loading ? <div className="mt-4 text-sm text-zinc-600">Loading orders...</div> : null}

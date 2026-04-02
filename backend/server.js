@@ -47,11 +47,14 @@ app.use((req, res, next) => {
 // -----------------------------
 const DATA_DIR = path.join(__dirname, "data");
 const IMAGES_DIR = path.join(DATA_DIR, "images");
+/** Max images stored per catalog item (manual upload + web import). */
+const MAX_ITEM_IMAGES = 4;
 const ITEMS_JSON_PATH = path.join(DATA_DIR, "items.json");
 const ORDERS_JSON_PATH = path.join(DATA_DIR, "orders.json");
 const DASHBOARD_JSON_PATH = path.join(DATA_DIR, "dashboardData.json");
 const STORE_SETTINGS_JSON_PATH = path.join(DATA_DIR, "storeDataa.json");
 const CHATS_JSON_PATH = path.join(DATA_DIR, "chats.json");
+const NOTIFICATIONS_JSON_PATH = path.join(DATA_DIR, "notifications.json");
 const FRONTEND_BUILD_PATH = path.join(__dirname, "..", "frontend", "build");
 const FRONTEND_INDEX_PATH = path.join(FRONTEND_BUILD_PATH, "index.html");
 
@@ -156,6 +159,67 @@ async function ensureChatsStorage() {
 ensureChatsStorage().catch((err) => {
   console.error("Failed to initialize chat storage:", err?.message || err);
 });
+
+async function ensureNotificationsStorage() {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  try {
+    await fs.access(NOTIFICATIONS_JSON_PATH);
+  } catch {
+    await fs.writeFile(
+      NOTIFICATIONS_JSON_PATH,
+      JSON.stringify({ items: [] }, null, 2),
+      "utf8"
+    );
+  }
+}
+
+ensureNotificationsStorage().catch((err) => {
+  console.error("Failed to initialize notifications storage:", err?.message || err);
+});
+
+async function readNotificationsStore() {
+  await ensureNotificationsStorage();
+  const raw = await fs.readFile(NOTIFICATIONS_JSON_PATH, "utf8");
+  const parsed = JSON.parse(raw || "{}");
+  return {
+    items: Array.isArray(parsed.items) ? parsed.items : []
+  };
+}
+
+async function writeNotificationsStore(items) {
+  await ensureNotificationsStorage();
+  await fs.writeFile(
+    NOTIFICATIONS_JSON_PATH,
+    JSON.stringify({ items: Array.isArray(items) ? items : [] }, null, 2),
+    "utf8"
+  );
+}
+
+async function addWorkspaceNotification(entry) {
+  const { items } = await readNotificationsStore();
+  const id = entry.id || crypto.randomUUID();
+  const item = {
+    id,
+    type: entry.type || "info",
+    title: String(entry.title || "Update").slice(0, 140),
+    body: String(entry.body || "").slice(0, 480),
+    createdAt: entry.createdAt || new Date().toISOString(),
+    href: entry.href ? String(entry.href) : null
+  };
+  items.unshift(item);
+  await writeNotificationsStore(items.slice(0, 200));
+}
+
+async function removeNotificationById(id) {
+  const { items } = await readNotificationsStore();
+  const sid = String(id || "").trim();
+  if (!sid) return;
+  await writeNotificationsStore(items.filter((i) => i.id !== sid));
+}
+
+async function clearAllNotifications() {
+  await writeNotificationsStore([]);
+}
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, IMAGES_DIR),
@@ -544,6 +608,27 @@ async function saveMessageToChatHistory(payload) {
   );
 
   await writeChatsArray(chats);
+
+  if (!message.fromMe) {
+    const hasMedia = Boolean(payload.mediaPath);
+    const previewRaw = (message.body || "").trim();
+    const preview =
+      previewRaw ||
+      (hasMedia
+        ? "Sent a file or image"
+        : message.type && message.type !== "chat"
+          ? `(${message.type})`
+          : "New message");
+    void addWorkspaceNotification({
+      type: "chat_message",
+      title: `New WhatsApp message · ${merged.name || "Customer"}`,
+      body: preview.slice(0, 240),
+      href: "/chats",
+      createdAt: message.timestamp
+    }).catch((err) =>
+      console.error("addWorkspaceNotification:", err?.message || err)
+    );
+  }
 }
 
 function extractProductInfoFromHtml(html, baseUrl) {
@@ -791,6 +876,38 @@ app.get("/api/chats", async (req, res) => {
   }
 });
 
+app.get("/api/notifications", async (req, res) => {
+  try {
+    const { items } = await readNotificationsStore();
+    res.json({ ok: true, notifications: items });
+  } catch (err) {
+    res.status(500).json({ error: err?.message || "Failed to load notifications" });
+  }
+});
+
+app.post("/api/notifications/dismiss", async (req, res) => {
+  try {
+    const id = typeof req.body?.id === "string" ? req.body.id.trim() : "";
+    if (!id) {
+      res.status(400).json({ error: 'Send JSON body with "id".' });
+      return;
+    }
+    await removeNotificationById(id);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err?.message || "Failed to dismiss notification" });
+  }
+});
+
+app.post("/api/notifications/clear", async (req, res) => {
+  try {
+    await clearAllNotifications();
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err?.message || "Failed to clear notifications" });
+  }
+});
+
 app.get("/api/orders", async (req, res) => {
   try {
     const orders = await readOrdersArray();
@@ -879,12 +996,21 @@ function buildProductCatalogForPrompt(products, storeConfig) {
       classifyShoeType(p.productName || p.name || "") ||
       null;
     const gender = det.gender || p.gender || null;
-    const colorStr = det.color || (Array.isArray(p.colors) ? p.colors[0] : null);
-    const colors = Array.isArray(p.colors)
-      ? p.colors
-      : colorStr
-        ? [colorStr]
-        : [];
+    const fromDetailsColors = Array.isArray(det.colors)
+      ? det.colors
+        .map((c) => String(c || "").trim())
+        .filter(Boolean)
+      : [];
+    const colorStr =
+      det.color ||
+      (Array.isArray(p.colors) ? p.colors[0] : null);
+    const colors = fromDetailsColors.length
+      ? fromDetailsColors
+      : Array.isArray(p.colors)
+        ? p.colors
+        : colorStr
+          ? [String(colorStr).trim()].filter(Boolean)
+          : [];
     const priceVal = p.prices?.salePrice || p.prices?.price || p.price;
     const price =
       priceVal === undefined || priceVal === null || priceVal === ""
@@ -1457,9 +1583,9 @@ function findRelevantProductByText(items, text, preferredIds = []) {
 }
 
 async function sendProductImages(
-  whatsapp,
-  conversationId,
-  conversationName,
+      whatsapp,
+      conversationId,
+      conversationName,
   product,
   llmContext
 ) {
@@ -1509,9 +1635,9 @@ async function sendProductImages(
 }
 
 async function handleIncomingMessage(
-  whatsapp,
-  conversationId,
-  conversationName,
+    whatsapp,
+    conversationId,
+    conversationName,
   incomingText
 ) {
   const userContent = (incomingText || "").toString();
@@ -1615,7 +1741,7 @@ async function handleIncomingMessage(
       const orderProduct = items.find((it) => it.id === c.confirmedProductId);
       const newOrder = {
         id: crypto.randomBytes(8).toString("hex"),
-        conversationId,
+          conversationId,
         customerName: String(c.name || "").trim(),
         contactNumber: phoneOk,
         deliveryAddress: String(c.location || "").trim(),
@@ -1629,6 +1755,15 @@ async function handleIncomingMessage(
       };
       orders.push(newOrder);
       await writeOrdersArray(orders);
+      void addWorkspaceNotification({
+        type: "order_confirmed",
+        title: `Order confirmed · ${newOrder.productName || "Order"}`,
+        body: `${newOrder.customerName || "Customer"} · #${newOrder.id.slice(0, 8)}`,
+        href: "/orders",
+        createdAt: newOrder.createdAt
+      }).catch((err) =>
+        console.error("addWorkspaceNotification order:", err?.message || err)
+      );
 
       if (!replyText.includes(newOrder.id)) {
         const orderLine = await llmOrderReferenceFollowUp(newOrder.id, {
@@ -1653,24 +1788,24 @@ async function handleIncomingMessage(
 
 async function sendSingleProductPreview(whatsapp, conversationId, conversationName, product) {
   if (!product) return;
-  await sendBotReply(
-    whatsapp,
-    conversationId,
-    conversationName,
+        await sendBotReply(
+          whatsapp,
+          conversationId,
+          conversationName,
     `${product.productName || "Shoe"}\nAre you buying this? (yes/no)`
-  );
+        );
 
   const first = Array.isArray(product.images) && product.images.length ? product.images[0] : null;
   if (!first?.path) return;
-  try {
-    await sendImageMediaAndLog(
-      whatsapp,
-      conversationId,
-      conversationName,
-      first.path,
-      first.originalName || first.filename
-    );
-  } catch {
+          try {
+            await sendImageMediaAndLog(
+              whatsapp,
+              conversationId,
+              conversationName,
+              first.path,
+              first.originalName || first.filename
+            );
+          } catch {
     // ignore preview image errors
   }
 }
@@ -1680,12 +1815,21 @@ function buildProductDetailsText(product) {
   const price = product?.prices?.salePrice || product?.prices?.price || "N/A";
   const desc = (product?.description || "").trim();
   const d = product?.details || {};
+  const colorBits = Array.isArray(d.colors)
+    ? d.colors.map((c) => String(c || "").trim()).filter(Boolean)
+    : [];
+  const colorText =
+    colorBits.length > 0
+      ? colorBits.join(", ")
+      : d.color
+        ? String(d.color).trim()
+        : "";
   const detailParts = [
     d.brand ? `Brand: ${d.brand}` : "",
     d.category ? `Category: ${d.category}` : "",
     d.gender ? `Gender: ${d.gender}` : "",
     d.material ? `Material: ${d.material}` : "",
-    d.color ? `Color: ${d.color}` : "",
+    colorText ? `Color${colorBits.length > 1 ? "s" : ""}: ${colorText}` : "",
     d.fitType ? `Fit: ${d.fitType}` : "",
     d.occasion ? `Occasion: ${d.occasion}` : "",
     d.closure ? `Closure: ${d.closure}` : "",
@@ -1777,7 +1921,7 @@ app.get("/api/whatsapp/qr", (req, res) => {
 // -----------------------------
 app.post(
   "/api/items/manual",
-  uploadImages.array("images", 10),
+  uploadImages.array("images", MAX_ITEM_IMAGES),
   async (req, res) => {
     try {
       const productName = (req.body.productName || "").toString().trim();
@@ -1800,6 +1944,12 @@ app.post(
         .filter((s) => s.size);
 
       const files = req.files || [];
+      if (files.length > MAX_ITEM_IMAGES) {
+        res.status(400).json({
+          error: `Maximum ${MAX_ITEM_IMAGES} images allowed per item`
+        });
+        return;
+      }
       const images = files.map((f) => ({
         filename: f.filename,
         path: `images/${f.filename}`,
@@ -1824,7 +1974,7 @@ app.post(
         },
         details,
         sizes: cleanedSizes,
-        images,
+        images: images.slice(0, MAX_ITEM_IMAGES),
         source: { type: "manual" },
         createdAt: new Date().toISOString()
       };
@@ -1844,7 +1994,7 @@ app.post(
 // Update an existing manually-created item (optionally replace images).
 app.post(
   "/api/items/update-manual/:id",
-  uploadImages.array("images", 10),
+  uploadImages.array("images", MAX_ITEM_IMAGES),
   async (req, res) => {
     try {
       const id = (req.params?.id || "").toString().trim();
@@ -1886,15 +2036,42 @@ app.post(
 
       const files = req.files || [];
       const existingImages = items[idx]?.images || [];
+      const allowedFilenames = new Set(
+        existingImages.map((i) => (i?.filename || "").toString())
+      );
 
-      const newImages =
-        files.length > 0
-          ? files.map((f) => ({
-            filename: f.filename,
-            path: `images/${f.filename}`,
-            originalName: f.originalname
-          }))
-          : existingImages;
+      const keepRaw = req.body.keepImagesJson;
+      let baseImages;
+      if (typeof keepRaw === "string" && keepRaw.trim() !== "") {
+        const keepParsed = parseMaybeJson(keepRaw);
+        baseImages = [];
+        if (Array.isArray(keepParsed)) {
+          for (const entry of keepParsed) {
+            const fn = (entry?.filename || "").toString().trim();
+            if (!fn || !allowedFilenames.has(fn)) continue;
+            const full = existingImages.find((i) => i.filename === fn);
+            if (full) baseImages.push(full);
+          }
+        }
+      } else if (files.length > 0) {
+        baseImages = [];
+      } else {
+        baseImages = existingImages;
+      }
+
+      const newUploads = files.map((f) => ({
+        filename: f.filename,
+        path: `images/${f.filename}`,
+        originalName: f.originalname
+      }));
+
+      const merged = [...baseImages, ...newUploads];
+      if (merged.length > MAX_ITEM_IMAGES) {
+        res.status(400).json({
+          error: `Maximum ${MAX_ITEM_IMAGES} images allowed per item`
+        });
+        return;
+      }
 
       const updated = {
         ...items[idx],
@@ -1903,7 +2080,7 @@ app.post(
         prices: { price: price || "", salePrice: salePrice || "" },
         details,
         sizes: cleanedSizes,
-        images: newImages,
+        images: merged,
         source: { type: "manual" },
         updatedAt: new Date().toISOString()
       };
@@ -1972,7 +2149,9 @@ app.post("/api/items/save-draft", async (req, res) => {
       .filter((s) => s.size);
 
     const imagesInput = Array.isArray(draft?.images) ? draft.images : [];
-    const imageUrls = dedupeStrings(imagesInput.map((i) => i?.url || i).filter(Boolean)).slice(0, 10);
+    const imageUrls = dedupeStrings(
+      imagesInput.map((i) => i?.url || i).filter(Boolean)
+    ).slice(0, MAX_ITEM_IMAGES);
 
     const images = [];
     for (const u of imageUrls) {
@@ -2122,7 +2301,7 @@ function attachIncomingMessageLogger(whatsapp) {
 
     try {
       await handleIncomingMessage(whatsapp, msg.from, who || msg.from, body);
-    } catch (err) {
+      } catch (err) {
       console.error("Conversation engine failed:", err?.message || err);
       try {
         const store = await readStoreSettings().catch(() => ({}));

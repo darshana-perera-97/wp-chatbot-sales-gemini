@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { API_BASE } from "../../config/api";
 
-function ModalShell({ title, children, onClose, footer }) {
+function ModalShell({ title, subtitle, children, onClose, footer }) {
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key === "Escape") onClose();
@@ -13,47 +13,87 @@ function ModalShell({ title, children, onClose, footer }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4"
+      className="fixed inset-0 z-50 flex min-h-[100vh] w-full items-start justify-center overflow-y-auto bg-black/40 px-4 pb-4 pt-4"
       role="dialog"
       aria-modal="true"
       onMouseDown={(e) => {
-        // Click outside closes the modal; clicks inside should not.
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-4xl max-h-[85vh] overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-zinc-200 flex flex-col">
-        <div className="flex items-center justify-between gap-3 border-b border-zinc-200 px-5 py-3">
+      <div className="my-4 flex max-h-[min(90vh,calc(100vh-2rem))] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border-2 border-slate-200/80 bg-white shadow-card">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/90 px-5 py-4 md:px-6">
           <div className="min-w-0">
-            <div className="text-sm font-semibold text-zinc-900">{title}</div>
+            <div className="text-sm font-bold leading-tight text-[#1B254B]">{title}</div>
+            {subtitle ? (
+              <div className="mt-0.5 text-xs font-semibold leading-snug text-slate-500">{subtitle}</div>
+            ) : null}
           </div>
           <button
             type="button"
-            className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-sm font-medium text-zinc-700 hover:bg-zinc-50"
+            className="ds-btn-secondary shrink-0 px-3 py-1.5 text-sm"
             onClick={onClose}
             aria-label="Close"
           >
             ✕
           </button>
         </div>
-        <div className="flex-1 overflow-auto p-5">{children}</div>
-        {footer ? <div className="border-t border-zinc-200 p-5">{footer}</div> : null}
+        <div className="min-h-0 flex-1 overflow-auto p-5 md:p-6">{children}</div>
+        {footer ? (
+          <div className="shrink-0 border-t border-slate-100 bg-slate-50/50 px-5 py-4 md:px-6">
+            {footer}
+          </div>
+        ) : null}
       </div>
     </div>
   );
 }
+
+function normalizeDetailColors(raw) {
+  if (Array.isArray(raw) && raw.length)
+    return raw.map((c) => String(c ?? ""));
+  return [""];
+}
+
+/** Persist colors[] plus legacy color field (first color) for older data / prompts. */
+function detailsForApi(d) {
+  const cleaned = normalizeDetailColors(d.colors)
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const unique = [...new Set(cleaned)];
+  const { colors: _c, color: _legacy, ...rest } = d;
+  return {
+    ...rest,
+    colors: unique,
+    color: unique[0] || ""
+  };
+}
+
+const MAX_PRODUCT_IMAGES = 4;
+
+const PRODUCT_DETAIL_SELECT_ENTRIES = [
+  ["brand", "Brand"],
+  ["category", "Category"],
+  ["gender", "Gender"],
+  ["material", "Material"],
+  ["fitType", "Fit type"],
+  ["occasion", "Occasion"],
+  ["closure", "Closure"],
+  ["warranty", "Warranty"],
+  ["care", "Care"]
+];
 
 export default function Items() {
   const EMPTY_DETAILS = {
     brand: "",
     category: "",
     gender: "",
-    color: "",
     material: "",
     fitType: "",
     occasion: "",
     closure: "",
     warranty: "",
-    care: ""
+    care: "",
+    colors: [""]
   };
   const PRODUCT_DETAIL_OPTIONS = {
     brand: ["Urban Pace", "Street Core", "Pro Motion", "Courtline", "Trail Guard", "SwiftEase", "PowerCore", "Ocean Step", "Cloud Step", "Velocity Gear", "Retro Vault", "Sales Chat Essentials"],
@@ -83,8 +123,9 @@ export default function Items() {
   const [sizes, setSizes] = useState([{ size: "", stock: "" }]);
   const [details, setDetails] = useState(EMPTY_DETAILS);
 
-  // Manual uploads
+  // Manual uploads (new files) + saved images kept when editing
   const [imagesFiles, setImagesFiles] = useState([]);
+  const [keptExistingImages, setKeptExistingImages] = useState([]);
 
   // Web integration review
   const [webUrl, setWebUrl] = useState("");
@@ -137,6 +178,7 @@ export default function Items() {
     setSizes([{ size: "", stock: "" }]);
     setDetails(EMPTY_DETAILS);
     setImagesFiles([]);
+    setKeptExistingImages([]);
     setWebUrl("");
     setWebDraft(null);
     setWebImages([]);
@@ -171,7 +213,18 @@ export default function Items() {
     setProductLink(item?.productLink || "");
     setPrice(item?.prices?.price || "");
     setSalePrice(item?.prices?.salePrice || "");
-    setDetails({ ...EMPTY_DETAILS, ...(item?.details || {}) });
+    const raw = { ...EMPTY_DETAILS, ...(item?.details || {}) };
+    const { color: legacyColor, colors: legacyColors, ...rest } = raw;
+    const fromColors = Array.isArray(legacyColors)
+      ? legacyColors.map((c) => String(c)).filter((c) => c.trim() !== "")
+      : [];
+    const colorList =
+      fromColors.length > 0
+        ? fromColors
+        : legacyColor && String(legacyColor).trim()
+          ? [String(legacyColor).trim()]
+          : [""];
+    setDetails({ ...rest, colors: colorList });
 
     setSizes(
       Array.isArray(item?.sizes) && item.sizes.length
@@ -183,6 +236,16 @@ export default function Items() {
     );
 
     setImagesFiles([]);
+    const imgs = Array.isArray(item?.images) ? item.images : [];
+    setKeptExistingImages(
+      imgs
+        .filter((img) => img?.filename)
+        .map((img) => ({
+          filename: img.filename,
+          path: img.path || `images/${img.filename}`,
+          originalName: img.originalName || img.originalname || img.filename
+        }))
+    );
     setOpen(true);
   };
 
@@ -211,6 +274,20 @@ export default function Items() {
     loadItems();
   }, []);
 
+  const newImagePreviewUrls = useMemo(
+    () => imagesFiles.map((f) => URL.createObjectURL(f)),
+    [imagesFiles]
+  );
+
+  useEffect(() => {
+    return () => {
+      newImagePreviewUrls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [newImagePreviewUrls]);
+
+  const manualImageSlotsUsed = keptExistingImages.length + imagesFiles.length;
+  const manualImageSlotsLeft = Math.max(0, MAX_PRODUCT_IMAGES - manualImageSlotsUsed);
+
   const addSizeRow = () => {
     setSizes((prev) => [...prev, { size: "", stock: "" }]);
   };
@@ -219,17 +296,47 @@ export default function Items() {
     setSizes((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  const addDetailColorRow = () => {
+    setDetails((prev) => ({
+      ...prev,
+      colors: [...normalizeDetailColors(prev.colors), ""]
+    }));
+  };
+
+  const removeDetailColorRow = (idx) => {
+    setDetails((prev) => {
+      const cur = normalizeDetailColors(prev.colors);
+      const next = cur.filter((_, i) => i !== idx);
+      return { ...prev, colors: next.length ? next : [""] };
+    });
+  };
+
+  const setDetailColorAt = (idx, value) => {
+    setDetails((prev) => {
+      const cur = normalizeDetailColors(prev.colors);
+      cur[idx] = value;
+      return { ...prev, colors: cur };
+    });
+  };
+
   const saveManual = async () => {
     setBusy(true);
     setError("");
     try {
+      const imageTotal = keptExistingImages.length + imagesFiles.length;
+      if (imageTotal > MAX_PRODUCT_IMAGES) {
+        throw new Error(
+          `You can have at most ${MAX_PRODUCT_IMAGES} images. Remove some first.`
+        );
+      }
+
       const fd = new FormData();
       fd.append("productName", productName.trim());
       fd.append("description", description);
       fd.append("productLink", productLink.trim());
       fd.append("price", price);
       fd.append("salePrice", salePrice);
-      fd.append("detailsJson", JSON.stringify(details));
+      fd.append("detailsJson", JSON.stringify(detailsForApi(details)));
       fd.append(
         "sizesJson",
         JSON.stringify(
@@ -241,6 +348,9 @@ export default function Items() {
             .filter((s) => s.size)
         )
       );
+      if (editItemId) {
+        fd.append("keepImagesJson", JSON.stringify(keptExistingImages));
+      }
       for (const f of imagesFiles) fd.append("images", f);
 
       const isEdit = !!editItemId;
@@ -289,7 +399,11 @@ export default function Items() {
           ? d.sizes.map((s) => ({ size: s.size, stock: String(s.stock ?? "") }))
           : [{ size: "", stock: "" }]
       );
-      setWebImages(Array.isArray(d.images) ? d.images : []);
+      setWebImages(
+        Array.isArray(d.images)
+          ? d.images.slice(0, MAX_PRODUCT_IMAGES)
+          : []
+      );
       setWebDraft(d);
       setProductLink(webUrl.trim());
     } catch (err) {
@@ -302,10 +416,12 @@ export default function Items() {
   const addWebImageUrl = () => {
     const u = webImageUrl.trim();
     if (!u) return;
+    if (webImages.length >= MAX_PRODUCT_IMAGES) return;
 
     setWebImages((prev) => {
+      if (prev.length >= MAX_PRODUCT_IMAGES) return prev;
       const next = [...prev, u];
-      return [...new Set(next)];
+      return [...new Set(next)].slice(0, MAX_PRODUCT_IMAGES);
     });
 
     setWebImageUrl("");
@@ -321,11 +437,11 @@ export default function Items() {
         description,
         productLink: productLink.trim() || webUrl.trim(),
         prices: { price, salePrice },
-        details,
+        details: detailsForApi(details),
         sizes: sizes
           .map((s) => ({ size: s.size?.trim(), stock: Number(s.stock || 0) }))
           .filter((s) => s.size),
-        images: webImages
+        images: webImages.slice(0, MAX_PRODUCT_IMAGES)
       };
 
       const res = await fetch(`${API_BASE}/api/items/save-draft`, {
@@ -345,23 +461,101 @@ export default function Items() {
     }
   };
 
+  const productDetailsSection = (
+    <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-4">
+      <div className="text-sm font-bold text-[#1B254B]">Product details</div>
+      <div className="mt-3 grid gap-3 md:grid-cols-2">
+        {PRODUCT_DETAIL_SELECT_ENTRIES.map(([key, label]) => (
+          <label key={key} className="space-y-1">
+            <div className="text-[11px] font-bold text-slate-600">{label}</div>
+            <select
+              className="ds-input w-full rounded-xl py-2.5 text-sm"
+              value={details[key] || ""}
+              onChange={(e) =>
+                setDetails((prev) => ({ ...prev, [key]: e.target.value }))
+              }
+            >
+              <option value="">{`Select ${label}`}</option>
+              {(PRODUCT_DETAIL_OPTIONS[key] || []).map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+        <div className="md:col-span-2 space-y-3 rounded-xl border border-slate-200/60 bg-white/60 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-[11px] font-bold text-slate-600">Colors</div>
+              <div className="text-xs text-slate-500">
+                Add each color this product is available in.
+              </div>
+            </div>
+            <button
+              type="button"
+              className="ds-btn-secondary px-3 py-1.5 text-xs font-semibold"
+              onClick={addDetailColorRow}
+            >
+              + Add color
+            </button>
+          </div>
+          <div className="space-y-2">
+            {normalizeDetailColors(details.colors).map((val, idx) => (
+              <div key={idx} className="flex flex-wrap items-end gap-2">
+                <label className="min-w-0 flex-1 space-y-1">
+                  <div className="text-[11px] font-bold text-slate-600">
+                    {normalizeDetailColors(details.colors).length > 1
+                      ? `Color ${idx + 1}`
+                      : "Color"}
+                  </div>
+                  <select
+                    className="ds-input w-full rounded-xl py-2.5 text-sm"
+                    value={val}
+                    onChange={(e) => setDetailColorAt(idx, e.target.value)}
+                  >
+                    <option value="">Select color</option>
+                    {(PRODUCT_DETAIL_OPTIONS.color || []).map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {normalizeDetailColors(details.colors).length > 1 ? (
+                  <button
+                    type="button"
+                    className="ds-btn-secondary shrink-0 px-2 py-1.5 text-xs font-semibold"
+                    onClick={() => removeDetailColorRow(idx)}
+                  >
+                    Remove
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm">
+    <div className="ds-card p-6 md:p-8">
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-900 md:text-2xl">
-            Items
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 md:text-3xl">
+            Catalog
           </h1>
-          <p className="mt-1 text-sm leading-relaxed text-zinc-500 md:text-base">
-            Catalog items, SKUs, and inventory will appear here.
+          <p className="mt-2 text-sm leading-relaxed text-slate-500 md:text-base">
+            Product pages, stock, and media for your WhatsApp assistant.
           </p>
         </div>
         <button
           type="button"
-          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800"
+          className="ds-btn-primary px-5 py-2.5 text-sm"
           onClick={openModal}
         >
-          + Add Item
+          + Add item
         </button>
       </div>
 
@@ -375,10 +569,10 @@ export default function Items() {
             <button
               key={f.id}
               type="button"
-              className={`rounded-md border px-3 py-1.5 text-sm font-medium transition-colors ${
+              className={`rounded-xl border px-4 py-2 text-sm font-medium transition-all ${
                 itemsFilter === f.id
-                  ? "border-transparent bg-zinc-900 text-white"
-                  : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                  ? "border-indigo-200 bg-indigo-600 text-white shadow-md shadow-indigo-500/25"
+                  : "border-slate-200/90 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
               }`}
               onClick={() => setItemsFilter(f.id)}
             >
@@ -388,7 +582,7 @@ export default function Items() {
         </div>
 
         {itemsLoading ? (
-          <div className="text-sm text-zinc-600">Loading items…</div>
+          <div className="text-sm text-slate-600">Loading items…</div>
         ) : itemsError ? (
           <div className="text-sm text-red-600">{itemsError}</div>
         ) : filteredItems.length ? (
@@ -411,10 +605,10 @@ export default function Items() {
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") openDetails(item);
                     }}
-                    className="cursor-pointer overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm hover:shadow-md"
+                    className="ds-card cursor-pointer overflow-hidden !p-0 transition hover:shadow-card"
                   >
                     {imageUrl ? (
-                      <div className="h-40 w-full overflow-hidden bg-zinc-50">
+                      <div className="h-40 w-full overflow-hidden bg-slate-50">
                         <img
                           src={imageUrl}
                           alt={item.productName || "item"}
@@ -422,28 +616,28 @@ export default function Items() {
                         />
                       </div>
                     ) : (
-                      <div className="flex h-40 items-center justify-center bg-zinc-50 text-xs text-zinc-400">
+                      <div className="flex h-40 items-center justify-center bg-slate-50 text-xs text-slate-400">
                         No image
                       </div>
                     )}
 
                     <div className="p-4">
-                      <div className="truncate text-base font-semibold text-zinc-900">
+                      <div className="truncate text-base font-bold text-[#1B254B]">
                         {item.productName}
                       </div>
                       {item.description ? (
-                        <div className="mt-1 max-h-10 overflow-hidden text-sm text-zinc-600">
+                        <div className="mt-1 max-h-10 overflow-hidden text-sm text-slate-600">
                           {item.description}
                         </div>
                       ) : null}
 
                       <div className="mt-3 flex items-center justify-between gap-3">
-                        <div className="text-sm font-medium text-zinc-900">
+                        <div className="text-sm font-bold text-[#1B254B]">
                           {item.prices?.salePrice
                             ? item.prices.salePrice
                             : item.prices?.price || "—"}
                         </div>
-                        <div className="text-xs font-medium text-zinc-500">
+                        <div className="text-xs font-semibold text-slate-500">
                           {Array.isArray(item.sizes) ? `${item.sizes.length} sizes` : "—"}
                         </div>
                       </div>
@@ -453,7 +647,7 @@ export default function Items() {
               })}
           </div>
         ) : (
-          <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4 text-sm text-zinc-600">
+          <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-4 text-sm text-slate-600">
             No items found for this filter.
           </div>
         )}
@@ -462,12 +656,13 @@ export default function Items() {
       {detailsOpen && selectedItem ? (
         <ModalShell
           title="Item details"
+          subtitle="Catalog preview · open Edit to update fields"
           onClose={closeDetails}
           footer={
             <div className="flex justify-end gap-3">
               <button
                 type="button"
-                className="rounded-md border border-zinc-200 bg-white px-4 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50"
+                className="ds-btn-primary px-5"
                 onClick={() => {
                   const item = selectedItem;
                   closeDetails();
@@ -481,52 +676,73 @@ export default function Items() {
         >
           <div className="space-y-5">
             <div>
-              <div className="text-xl font-semibold text-zinc-900">
+              <div className="text-xl font-bold text-[#1B254B]">
                 {selectedItem.productName}
               </div>
               {selectedItem.description ? (
-                <div className="mt-1 text-sm leading-relaxed text-zinc-600">
+                <div className="mt-1 text-sm leading-relaxed text-slate-600">
                   {selectedItem.description}
                 </div>
               ) : null}
               {selectedItem.productLink ? (
                 <div className="mt-3 text-sm">
-                  <div className="font-medium text-zinc-700">Customer product link</div>
+                  <div className="text-[11px] font-bold text-slate-600">Customer product link</div>
                   <a
                     href={selectedItem.productLink}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="mt-1 inline-block break-all text-cyan-700 underline hover:text-cyan-900"
+                    className="mt-1 inline-block break-all text-indigo-600 underline hover:text-indigo-800"
                   >
                     {selectedItem.productLink}
                   </a>
                 </div>
               ) : null}
+              {(() => {
+                const d = selectedItem.details || {};
+                const cols = Array.isArray(d.colors)
+                  ? d.colors.map((c) => String(c).trim()).filter(Boolean)
+                  : [];
+                const text =
+                  cols.length > 0
+                    ? cols.join(", ")
+                    : d.color
+                      ? String(d.color).trim()
+                      : "";
+                if (!text) return null;
+                return (
+                  <div className="mt-3 text-sm">
+                    <div className="text-[11px] font-bold text-slate-600">
+                      {cols.length > 1 ? "Colors" : "Color"}
+                    </div>
+                    <div className="mt-1 text-slate-800">{text}</div>
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="grid gap-4 md:grid-cols-2">
-              <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
-                <div className="text-xs font-semibold text-zinc-600">
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-4">
+                <div className="text-[11px] font-bold text-slate-600">
                   Price
                 </div>
-                <div className="mt-1 text-lg font-semibold text-zinc-900">
+                <div className="mt-1 text-lg font-bold text-[#1B254B]">
                   {selectedItem.prices?.salePrice
                     ? selectedItem.prices.salePrice
                     : selectedItem.prices?.price || "—"}
                 </div>
                 {selectedItem.prices?.salePrice &&
                 selectedItem.prices?.price ? (
-                  <div className="mt-1 text-xs text-zinc-500">
+                  <div className="mt-1 text-xs text-slate-500">
                     Original: {selectedItem.prices.price}
                   </div>
                 ) : null}
               </div>
 
-              <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
-                <div className="text-xs font-semibold text-zinc-600">
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-4">
+                <div className="text-[11px] font-bold text-slate-600">
                   Variants
                 </div>
-                <div className="mt-1 text-lg font-semibold text-zinc-900">
+                <div className="mt-1 text-lg font-bold text-[#1B254B]">
                   {Array.isArray(selectedItem.sizes)
                     ? `${selectedItem.sizes.length}`
                     : "—"}
@@ -535,7 +751,7 @@ export default function Items() {
             </div>
 
             <div>
-              <div className="text-sm font-semibold text-zinc-900">
+              <div className="text-sm font-bold text-[#1B254B]">
                 Sizes & stock
               </div>
               {Array.isArray(selectedItem.sizes) &&
@@ -544,10 +760,10 @@ export default function Items() {
                   <table className="w-full border-separate border-spacing-0 text-sm">
                     <thead>
                       <tr>
-                        <th className="w-1/2 border-b border-zinc-200 py-2 text-left font-medium text-zinc-700">
+                        <th className="w-1/2 border-b border-slate-200/80 py-2 text-left text-[11px] font-bold text-slate-600">
                           Size
                         </th>
-                        <th className="w-1/2 border-b border-zinc-200 py-2 text-left font-medium text-zinc-700">
+                        <th className="w-1/2 border-b border-slate-200/80 py-2 text-left text-[11px] font-bold text-slate-600">
                           Stock
                         </th>
                       </tr>
@@ -555,10 +771,10 @@ export default function Items() {
                     <tbody>
                       {selectedItem.sizes.map((s, idx) => (
                         <tr key={idx}>
-                          <td className="border-b border-zinc-100 py-2 pr-2">
+                          <td className="border-b border-slate-100 py-2 pr-2">
                             {s.size}
                           </td>
-                          <td className="border-b border-zinc-100 py-2 pl-2">
+                          <td className="border-b border-slate-100 py-2 pl-2">
                             {s.stock}
                           </td>
                         </tr>
@@ -567,14 +783,14 @@ export default function Items() {
                   </table>
                 </div>
               ) : (
-                <div className="mt-2 text-sm text-zinc-600">
+                <div className="mt-2 text-sm text-slate-600">
                   No size data.
                 </div>
               )}
             </div>
 
             <div>
-              <div className="text-sm font-semibold text-zinc-900">
+              <div className="text-sm font-bold text-[#1B254B]">
                 Images
               </div>
               {Array.isArray(selectedItem.images) &&
@@ -583,7 +799,7 @@ export default function Items() {
                   {selectedItem.images.map((img, i) => (
                     <div
                       key={`${img.filename || "img"}-${i}`}
-                      className="overflow-hidden rounded-lg border border-zinc-200 bg-white p-2"
+                      className="overflow-hidden rounded-xl border border-slate-200/80 bg-white p-2"
                     >
                       <img
                         src={`${API_BASE}/api/items/images/${img.filename}`}
@@ -594,7 +810,7 @@ export default function Items() {
                   ))}
                 </div>
               ) : (
-                <div className="mt-2 text-sm text-zinc-600">
+                <div className="mt-2 text-sm text-slate-600">
                   No images.
                 </div>
               )}
@@ -605,21 +821,30 @@ export default function Items() {
 
       {open ? (
         <ModalShell
-          title={editItemId ? "Edit Item" : "Add Item"}
+          title={editItemId ? "Edit item" : "Add item"}
+          subtitle={
+            editItemId
+              ? "Update name, pricing, variants, links, and images."
+              : "Manual entry or import from a product page URL."
+          }
           onClose={closeModal}
           footer={
-            error ? <div className="text-sm text-red-600">{error}</div> : null
+            error ? (
+              <div className="rounded-xl border border-rose-100 bg-rose-50/80 px-4 py-3 text-sm text-rose-700">
+                {error}
+              </div>
+            ) : null
           }
         >
-          <div className="mb-4 flex flex-wrap items-center gap-2">
+          <div className="mb-5 flex flex-wrap gap-2">
             {modeTabs.map((t) => (
               <button
                 key={t.id}
                 type="button"
-                className={`rounded-md border px-3 py-1.5 text-sm font-medium transition-colors ${
+                className={`rounded-xl border px-4 py-2 text-sm font-semibold transition-all ${
                   mode === t.id
-                    ? "border-transparent bg-zinc-900 text-white"
-                    : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                    ? "border-indigo-200 bg-indigo-600 text-white shadow-md shadow-indigo-500/25"
+                    : "border-slate-200/90 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
                 }`}
                 onClick={() => setMode(t.id)}
               >
@@ -632,20 +857,20 @@ export default function Items() {
             <div className="space-y-5">
               <div className="grid gap-4 md:grid-cols-2">
                 <label className="space-y-1">
-                  <div className="text-sm font-medium text-zinc-700">
+                  <div className="text-[11px] font-bold text-slate-600">
                     Product name
                   </div>
                   <input
-                    className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                    className="ds-input w-full rounded-xl py-2.5 text-sm"
                     value={productName}
                     onChange={(e) => setProductName(e.target.value)}
                   />
                 </label>
 
                 <label className="space-y-1">
-                  <div className="text-sm font-medium text-zinc-700">Price</div>
+                  <div className="text-[11px] font-bold text-slate-600">Price</div>
                   <input
-                    className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                    className="ds-input w-full rounded-xl py-2.5 text-sm"
                     value={price}
                     onChange={(e) => setPrice(e.target.value)}
                     placeholder="e.g. 19.99"
@@ -653,9 +878,9 @@ export default function Items() {
                 </label>
 
                 <label className="space-y-1 md:col-span-1">
-                  <div className="text-sm font-medium text-zinc-700">Sale price</div>
+                  <div className="text-[11px] font-bold text-slate-600">Sale price</div>
                   <input
-                    className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                    className="ds-input w-full rounded-xl py-2.5 text-sm"
                     value={salePrice}
                     onChange={(e) => setSalePrice(e.target.value)}
                     placeholder="optional"
@@ -664,25 +889,25 @@ export default function Items() {
               </div>
 
               <label className="block space-y-1">
-                <div className="text-sm font-medium text-zinc-700">
+                <div className="text-[11px] font-bold text-slate-600">
                   Description
                 </div>
                 <textarea
-                  className="min-h-[120px] w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                  className="ds-input min-h-[120px] w-full rounded-xl py-2.5 text-sm"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                 />
               </label>
 
               <label className="block space-y-1">
-                <div className="text-sm font-medium text-zinc-700">
+                <div className="text-[11px] font-bold text-slate-600">
                   Product link (for customers)
                 </div>
-                <div className="text-xs text-zinc-500">
+                <div className="text-xs text-slate-500">
                   Shown in WhatsApp when this product is suggested or selected. Full URL (https://…). Leave empty to use the store website path only in the bot catalog.
                 </div>
                 <input
-                  className="mt-1 w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                  className="ds-input mt-1 w-full rounded-xl py-2.5 text-sm"
                   value={productLink}
                   onChange={(e) => setProductLink(e.target.value)}
                   placeholder="https://yourstore.com/products/..."
@@ -691,55 +916,21 @@ export default function Items() {
                 />
               </label>
 
-              <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
-                <div className="text-sm font-semibold text-zinc-900">Product details</div>
-                <div className="mt-3 grid gap-3 md:grid-cols-2">
-                  {[
-                    ["brand", "Brand"],
-                    ["category", "Category"],
-                    ["gender", "Gender"],
-                    ["color", "Color"],
-                    ["material", "Material"],
-                    ["fitType", "Fit type"],
-                    ["occasion", "Occasion"],
-                    ["closure", "Closure"],
-                    ["warranty", "Warranty"],
-                    ["care", "Care"]
-                  ].map(([key, label]) => (
-                    <label key={key} className="space-y-1">
-                      <div className="text-xs font-medium text-zinc-700">{label}</div>
-                      <select
-                        className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
-                        value={details[key] || ""}
-                        onChange={(e) =>
-                          setDetails((prev) => ({ ...prev, [key]: e.target.value }))
-                        }
-                      >
-                        <option value="">{`Select ${label}`}</option>
-                        {(PRODUCT_DETAIL_OPTIONS[key] || []).map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ))}
-                </div>
-              </div>
+              {productDetailsSection}
 
-              <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-4">
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <div className="text-sm font-semibold text-zinc-900">
+                    <div className="text-sm font-bold text-[#1B254B]">
                       Sizes & stock
                     </div>
-                    <div className="text-xs text-zinc-600">
+                    <div className="text-xs text-slate-600">
                       Add one row per size variant.
                     </div>
                   </div>
                   <button
                     type="button"
-                    className="rounded-md border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                    className="ds-btn-secondary px-3 py-1.5 text-xs font-semibold"
                     onClick={addSizeRow}
                   >
                     + Add size
@@ -750,21 +941,21 @@ export default function Items() {
                   <table className="w-full border-separate border-spacing-0 text-sm">
                     <thead>
                       <tr>
-                        <th className="w-1/2 border-b border-zinc-200 py-2 text-left font-medium text-zinc-700">
+                        <th className="w-1/2 border-b border-slate-200/80 py-2 text-left text-[11px] font-bold text-slate-600">
                           Size
                         </th>
-                        <th className="w-1/2 border-b border-zinc-200 py-2 text-left font-medium text-zinc-700">
+                        <th className="w-1/2 border-b border-slate-200/80 py-2 text-left text-[11px] font-bold text-slate-600">
                           Stock
                         </th>
-                        <th className="border-b border-zinc-200 py-2" />
+                        <th className="border-b border-slate-200/80 py-2" />
                       </tr>
                     </thead>
                     <tbody>
                       {sizes.map((row, idx) => (
                         <tr key={idx}>
-                          <td className="border-b border-zinc-100 py-2 pr-2">
+                          <td className="border-b border-slate-100 py-2 pr-2">
                             <input
-                              className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                              className="ds-input w-full rounded-xl py-2.5 text-sm"
                               value={row.size}
                               onChange={(e) => {
                                 const v = e.target.value;
@@ -776,9 +967,9 @@ export default function Items() {
                               }}
                             />
                           </td>
-                          <td className="border-b border-zinc-100 py-2 pl-2">
+                          <td className="border-b border-slate-100 py-2 pl-2">
                             <input
-                              className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                              className="ds-input w-full rounded-xl py-2.5 text-sm"
                               value={row.stock}
                               onChange={(e) => {
                                 const v = e.target.value;
@@ -792,11 +983,11 @@ export default function Items() {
                               inputMode="numeric"
                             />
                           </td>
-                          <td className="border-b border-zinc-100 py-2 pl-2">
+                          <td className="border-b border-slate-100 py-2 pl-2">
                             {sizes.length > 1 ? (
                               <button
                                 type="button"
-                                className="rounded-md border border-zinc-200 bg-white px-2 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                                className="ds-btn-secondary px-2 py-1.5 text-xs font-semibold"
                                 onClick={() => removeSizeRow(idx)}
                               >
                                 Remove
@@ -810,41 +1001,113 @@ export default function Items() {
                 </div>
               </div>
 
-              <label className="block space-y-2">
-                <div className="text-sm font-medium text-zinc-700">
-                  Upload images
+              <div className="block space-y-3">
+                <div className="flex flex-wrap items-end justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] font-bold text-slate-600">
+                      Product images
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      Up to {MAX_PRODUCT_IMAGES} images per item
+                      {editItemId ? " · saved images stay until you remove them" : ""}.
+                      {" "}
+                      <span className="font-semibold text-slate-600">
+                        {manualImageSlotsUsed} / {MAX_PRODUCT_IMAGES} used
+                      </span>
+                    </div>
+                  </div>
                 </div>
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm"
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files || []);
-                    setImagesFiles(files);
-                  }}
-                />
 
-                {imagesFiles.length ? (
-                  <div className="grid gap-3 sm:grid-cols-3">
+                {keptExistingImages.length || imagesFiles.length ? (
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    {keptExistingImages.map((img) => (
+                      <div
+                        key={`saved-${img.filename}`}
+                        className="relative overflow-hidden rounded-xl border border-slate-200/80 bg-white"
+                      >
+                        <button
+                          type="button"
+                          className="ds-btn-secondary absolute right-2 top-2 z-10 px-2 py-1 text-[11px] font-semibold shadow-md"
+                          onClick={() =>
+                            setKeptExistingImages((prev) =>
+                              prev.filter((x) => x.filename !== img.filename)
+                            )
+                          }
+                        >
+                          Remove
+                        </button>
+                        <img
+                          src={`${API_BASE}/api/items/images/${img.filename}`}
+                          alt={img.originalName || "Product"}
+                          className="h-28 w-full object-cover"
+                        />
+                        <div className="truncate p-2 text-xs text-slate-600">
+                          {img.originalName || img.filename}
+                        </div>
+                      </div>
+                    ))}
                     {imagesFiles.map((f, i) => (
                       <div
-                        key={i}
-                        className="overflow-hidden rounded-lg border border-zinc-200 bg-white p-2"
+                        key={`new-${i}-${f.name}`}
+                        className="relative overflow-hidden rounded-xl border border-slate-200/80 bg-white"
                       >
-                        <div className="truncate text-xs text-zinc-600">
+                        <button
+                          type="button"
+                          className="ds-btn-secondary absolute right-2 top-2 z-10 px-2 py-1 text-[11px] font-semibold shadow-md"
+                          onClick={() =>
+                            setImagesFiles((prev) =>
+                              prev.filter((_, j) => j !== i)
+                            )
+                          }
+                        >
+                          Remove
+                        </button>
+                        <img
+                          src={newImagePreviewUrls[i]}
+                          alt={f.name}
+                          className="h-28 w-full object-cover"
+                        />
+                        <div className="truncate p-2 text-xs text-slate-600">
                           {f.name}
+                          <span className="ml-1 text-slate-400">(new)</span>
                         </div>
                       </div>
                     ))}
                   </div>
                 ) : null}
-              </label>
+
+                <label className="block space-y-1">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    disabled={manualImageSlotsLeft <= 0}
+                    className="ds-input cursor-pointer text-sm file:mr-4 file:cursor-pointer file:rounded-lg file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-indigo-700 hover:file:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    onChange={(e) => {
+                      const picked = Array.from(e.target.files || []);
+                      const cap = Math.max(
+                        0,
+                        MAX_PRODUCT_IMAGES -
+                          keptExistingImages.length -
+                          imagesFiles.length
+                      );
+                      const next = [...imagesFiles, ...picked.slice(0, cap)];
+                      setImagesFiles(next);
+                      e.target.value = "";
+                    }}
+                  />
+                  {manualImageSlotsLeft <= 0 ? (
+                    <div className="text-xs text-slate-500">
+                      Remove an image to add a different one.
+                    </div>
+                  ) : null}
+                </label>
+              </div>
 
               <div className="flex justify-end gap-3">
                 <button
                   type="button"
-                  className="rounded-md border border-zinc-200 bg-white px-4 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50"
+                  className="ds-btn-secondary"
                   onClick={closeModal}
                   disabled={busy}
                 >
@@ -852,7 +1115,7 @@ export default function Items() {
                 </button>
                 <button
                   type="button"
-                  className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-60"
+                  className="ds-btn-primary"
                   onClick={saveManual}
                   disabled={busy}
                 >
@@ -864,9 +1127,9 @@ export default function Items() {
             <div className="space-y-5">
               <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
                 <label className="w-full space-y-1">
-                  <div className="text-sm font-medium text-zinc-700">Product URL</div>
+                  <div className="text-[11px] font-bold text-slate-600">Product URL</div>
                   <input
-                    className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                    className="ds-input w-full rounded-xl py-2.5 text-sm"
                     value={webUrl}
                     onChange={(e) => setWebUrl(e.target.value)}
                     placeholder="https://example.com/product/..."
@@ -874,7 +1137,7 @@ export default function Items() {
                 </label>
                 <button
                   type="button"
-                  className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-60"
+                  className="ds-btn-primary shrink-0"
                   onClick={scrapeWeb}
                   disabled={scraping || !webUrl.trim()}
                 >
@@ -886,31 +1149,31 @@ export default function Items() {
                 <div className="space-y-5">
                   <div className="grid gap-4 md:grid-cols-2">
                     <label className="space-y-1">
-                      <div className="text-sm font-medium text-zinc-700">
+                      <div className="text-[11px] font-bold text-slate-600">
                         Product name
                       </div>
                       <input
-                        className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                        className="ds-input w-full rounded-xl py-2.5 text-sm"
                         value={productName}
                         onChange={(e) => setProductName(e.target.value)}
                       />
                     </label>
 
                     <label className="space-y-1">
-                      <div className="text-sm font-medium text-zinc-700">Price</div>
+                      <div className="text-[11px] font-bold text-slate-600">Price</div>
                       <input
-                        className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                        className="ds-input w-full rounded-xl py-2.5 text-sm"
                         value={price}
                         onChange={(e) => setPrice(e.target.value)}
                       />
                     </label>
 
                     <label className="space-y-1 md:col-span-1">
-                      <div className="text-sm font-medium text-zinc-700">
+                      <div className="text-[11px] font-bold text-slate-600">
                         Sale price
                       </div>
                       <input
-                        className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                        className="ds-input w-full rounded-xl py-2.5 text-sm"
                         value={salePrice}
                         onChange={(e) => setSalePrice(e.target.value)}
                       />
@@ -918,77 +1181,43 @@ export default function Items() {
                   </div>
 
                   <label className="block space-y-1">
-                    <div className="text-sm font-medium text-zinc-700">
+                    <div className="text-[11px] font-bold text-slate-600">
                       Description
                     </div>
                     <textarea
-                      className="min-h-[120px] w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                      className="ds-input min-h-[120px] w-full rounded-xl py-2.5 text-sm"
                       value={description}
                       onChange={(e) => setDescription(e.target.value)}
                     />
                   </label>
 
                   <label className="block space-y-1">
-                    <div className="text-sm font-medium text-zinc-700">
+                    <div className="text-[11px] font-bold text-slate-600">
                       Product link (for customers)
                     </div>
                     <input
-                      className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                      className="ds-input w-full rounded-xl py-2.5 text-sm"
                       value={productLink}
                       onChange={(e) => setProductLink(e.target.value)}
                       placeholder="https://… (defaults to scraped URL if empty)"
                     />
                   </label>
 
-                  <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
-                    <div className="text-sm font-semibold text-zinc-900">Product details</div>
-                    <div className="mt-3 grid gap-3 md:grid-cols-2">
-                      {[
-                        ["brand", "Brand"],
-                        ["category", "Category"],
-                        ["gender", "Gender"],
-                        ["color", "Color"],
-                        ["material", "Material"],
-                        ["fitType", "Fit type"],
-                        ["occasion", "Occasion"],
-                        ["closure", "Closure"],
-                        ["warranty", "Warranty"],
-                        ["care", "Care"]
-                      ].map(([key, label]) => (
-                        <label key={key} className="space-y-1">
-                          <div className="text-xs font-medium text-zinc-700">{label}</div>
-                          <select
-                            className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
-                            value={details[key] || ""}
-                            onChange={(e) =>
-                              setDetails((prev) => ({ ...prev, [key]: e.target.value }))
-                            }
-                          >
-                            <option value="">{`Select ${label}`}</option>
-                            {(PRODUCT_DETAIL_OPTIONS[key] || []).map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
+                  {productDetailsSection}
 
-                  <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
+                  <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-4">
                     <div className="flex items-center justify-between gap-3">
                       <div>
-                        <div className="text-sm font-semibold text-zinc-900">
+                        <div className="text-sm font-bold text-[#1B254B]">
                           Sizes & stock
                         </div>
-                        <div className="text-xs text-zinc-600">
+                        <div className="text-xs text-slate-600">
                           Review extracted variants.
                         </div>
                       </div>
                       <button
                         type="button"
-                        className="rounded-md border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                        className="ds-btn-secondary px-3 py-1.5 text-xs font-semibold"
                         onClick={addSizeRow}
                       >
                         + Add size
@@ -999,21 +1228,21 @@ export default function Items() {
                       <table className="w-full border-separate border-spacing-0 text-sm">
                         <thead>
                           <tr>
-                            <th className="w-1/2 border-b border-zinc-200 py-2 text-left font-medium text-zinc-700">
+                            <th className="w-1/2 border-b border-slate-200/80 py-2 text-left text-[11px] font-bold text-slate-600">
                               Size
                             </th>
-                            <th className="w-1/2 border-b border-zinc-200 py-2 text-left font-medium text-zinc-700">
+                            <th className="w-1/2 border-b border-slate-200/80 py-2 text-left text-[11px] font-bold text-slate-600">
                               Stock
                             </th>
-                            <th className="border-b border-zinc-200 py-2" />
+                            <th className="border-b border-slate-200/80 py-2" />
                           </tr>
                         </thead>
                         <tbody>
                           {sizes.map((row, idx) => (
                             <tr key={idx}>
-                              <td className="border-b border-zinc-100 py-2 pr-2">
+                              <td className="border-b border-slate-100 py-2 pr-2">
                                 <input
-                                  className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                                  className="ds-input w-full rounded-xl py-2.5 text-sm"
                                   value={row.size}
                                   onChange={(e) => {
                                     const v = e.target.value;
@@ -1025,9 +1254,9 @@ export default function Items() {
                                   }}
                                 />
                               </td>
-                              <td className="border-b border-zinc-100 py-2 pl-2">
+                              <td className="border-b border-slate-100 py-2 pl-2">
                                 <input
-                                  className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                                  className="ds-input w-full rounded-xl py-2.5 text-sm"
                                   value={row.stock}
                                   onChange={(e) => {
                                     const v = e.target.value;
@@ -1041,11 +1270,11 @@ export default function Items() {
                                   inputMode="numeric"
                                 />
                               </td>
-                              <td className="border-b border-zinc-100 py-2 pl-2">
+                              <td className="border-b border-slate-100 py-2 pl-2">
                                 {sizes.length > 1 ? (
                                   <button
                                     type="button"
-                                    className="rounded-md border border-zinc-200 bg-white px-2 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                                    className="ds-btn-secondary px-2 py-1.5 text-xs font-semibold"
                                     onClick={() => removeSizeRow(idx)}
                                   >
                                     Remove
@@ -1061,19 +1290,25 @@ export default function Items() {
 
                   {webImages.length ? (
                     <div>
-                      <div className="text-sm font-medium text-zinc-700">
+                      <div className="text-[11px] font-bold text-slate-600">
                         Scraped images (editable)
                       </div>
+                      <div className="mt-0.5 text-xs text-slate-500">
+                        Up to {MAX_PRODUCT_IMAGES} images ·{" "}
+                        <span className="font-semibold text-slate-600">
+                          {webImages.length} / {MAX_PRODUCT_IMAGES}
+                        </span>
+                      </div>
 
-                      <div className="mt-2 grid gap-3 sm:grid-cols-3">
+                      <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                         {webImages.map((src, i) => (
                           <div
                             key={`${src}-${i}`}
-                            className="relative overflow-hidden rounded-lg border border-zinc-200 bg-white"
+                            className="relative overflow-hidden rounded-xl border border-slate-200/80 bg-white"
                           >
                             <button
                               type="button"
-                              className="absolute right-2 top-2 rounded-md bg-white/90 px-2 py-1 text-[11px] font-medium text-zinc-700 ring-1 ring-zinc-200 hover:bg-white"
+                              className="ds-btn-secondary absolute right-2 top-2 px-2 py-1 text-[11px] font-semibold shadow-md"
                               onClick={() =>
                                 setWebImages((prev) =>
                                   prev.filter((_, idx) => idx !== i)
@@ -1092,21 +1327,24 @@ export default function Items() {
                       </div>
 
                       <div className="mt-4 space-y-2">
-                        <div className="text-xs font-medium text-zinc-600">
+                        <div className="text-[11px] font-bold text-slate-600">
                           Add image URL (will be downloaded on save)
                         </div>
                         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
                           <input
-                            className="w-full flex-1 rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                            className="ds-input w-full flex-1 rounded-xl py-2.5 text-sm"
                             value={webImageUrl}
                             onChange={(e) => setWebImageUrl(e.target.value)}
                             placeholder="https://example.com/image.jpg"
                           />
                           <button
                             type="button"
-                            className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-60"
+                            className="ds-btn-primary shrink-0"
                             onClick={addWebImageUrl}
-                            disabled={!webImageUrl.trim()}
+                            disabled={
+                              !webImageUrl.trim() ||
+                              webImages.length >= MAX_PRODUCT_IMAGES
+                            }
                           >
                             + Add
                           </button>
@@ -1118,7 +1356,7 @@ export default function Items() {
                   <div className="flex justify-end gap-3">
                     <button
                       type="button"
-                      className="rounded-md border border-zinc-200 bg-white px-4 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50"
+                      className="ds-btn-secondary"
                       onClick={closeModal}
                       disabled={busy}
                     >
@@ -1126,7 +1364,7 @@ export default function Items() {
                     </button>
                     <button
                       type="button"
-                      className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-60"
+                      className="ds-btn-primary"
                       onClick={saveWeb}
                       disabled={busy || !productName.trim()}
                     >
@@ -1135,7 +1373,7 @@ export default function Items() {
                   </div>
                 </div>
               ) : (
-                <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4 text-sm text-zinc-600">
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-4 text-sm text-slate-600">
                   Paste a product URL and click <b>Scrape</b> to extract product data.
                 </div>
               )}

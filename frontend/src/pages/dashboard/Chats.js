@@ -74,14 +74,6 @@ export default function Chats() {
   );
 
   useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, []);
-
-  useEffect(() => {
     const el = messagesContainerRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
@@ -125,95 +117,148 @@ export default function Chats() {
   };
 
   return (
-    <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
-      <h1 className="text-xl font-semibold tracking-tight text-zinc-900 md:text-2xl">
-        Chats
-      </h1>
-      <p className="mt-1 text-sm leading-relaxed text-zinc-500 md:text-base">
-        All chat conversations are shown as tabs.
-      </p>
+    <div className="flex min-h-[380px] max-h-[calc(100dvh-7.5rem)] flex-col space-y-6 overflow-hidden md:max-h-[calc(100dvh-9.5rem)]">
+      <div className="shrink-0">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-violet-600">
+          Workspace / Chats
+        </div>
+        <h1 className="mt-1 text-3xl font-bold tracking-tight text-[#1B254B]">Chats</h1>
+        <p className="mt-2 max-w-2xl text-sm text-slate-500">
+          Conversations mirror WhatsApp — pick a thread to review messages, media, and reply history.
+        </p>
 
-      {loading ? <div className="mt-4 text-sm text-zinc-500">Loading chats...</div> : null}
-      {error ? <div className="mt-4 text-sm text-red-600">{error}</div> : null}
+        {loading ? (
+          <div className="mt-4 text-sm font-medium text-slate-500">Loading chats…</div>
+        ) : null}
+        {error ? (
+          <div className="mt-4 rounded-xl border border-rose-100 bg-rose-50/80 px-4 py-3 text-sm text-rose-700">
+            {error}
+          </div>
+        ) : null}
+      </div>
 
       {!loading && !error ? (
-        <div className="mt-5 flex h-[72vh] w-full gap-4">
-          <aside className="w-72 shrink-0">
-            <div className="h-full space-y-2 overflow-y-auto rounded-2xl border border-zinc-200 bg-zinc-50/70 p-2.5">
-              {chats.length ? (
-                chats.map((chat) => (
-                  <button
-                    key={chat.id}
-                    type="button"
-                    onClick={() => setActiveId(chat.id)}
-                    className={`w-full rounded-xl border px-3 py-2.5 text-left text-sm transition-all ${
-                      (activeChat?.id || "") === chat.id
-                        ? "border-zinc-300 bg-white text-zinc-900 shadow-sm"
-                        : "border-transparent bg-transparent text-zinc-700 hover:border-zinc-200 hover:bg-white/80"
-                    }`}
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                      <div className="truncate font-medium">{chat.name || chat.id}</div>
-                    </div>
-                    <div
-                      className={`mt-1 truncate text-[11px] ${
-                        (activeChat?.id || "") === chat.id ? "text-zinc-600" : "text-zinc-500"
-                      }`}
-                    >
-                      {getContactNumber(chat.id)} - {formatTime(chat.lastMessageAt)}
-                    </div>
-                  </button>
-                ))
-              ) : (
-                <div className="rounded-md border border-dashed border-zinc-300 px-4 py-2 text-sm text-zinc-500">
-                  No conversations yet.
-                </div>
-              )}
+        <div className="flex min-h-0 w-full flex-1 flex-col gap-5 overflow-hidden lg:flex-row">
+          <aside className="flex h-auto max-h-[40vh] w-full shrink-0 flex-col lg:h-full lg:max-h-none lg:w-72">
+            <div className="ds-card flex h-full min-h-0 flex-col overflow-hidden p-0 shadow-soft">
+              <div className="shrink-0 border-b border-slate-100 px-5 py-4 md:px-6">
+                <div className="text-sm font-bold text-[#1B254B]">Threads</div>
+                <div className="text-xs text-slate-500">Inbox · {chats.length} conversation(s)</div>
+              </div>
+              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3 [scrollbar-width:thin] md:p-4">
+                {chats.length ? (
+                  chats.map((chat) => {
+                    const name = chat.name || chat.id || "Chat";
+                    const initial = (String(name)[0] || "?").toUpperCase();
+                    const active = (activeChat?.id || "") === chat.id;
+                    return (
+                      <button
+                        key={chat.id}
+                        type="button"
+                        onClick={() => setActiveId(chat.id)}
+                        className={`flex w-full items-start gap-3 rounded-xl border px-3 py-2.5 text-left transition-all ${
+                          active
+                            ? "border-indigo-200 bg-gradient-to-r from-indigo-50 to-violet-50/80 shadow-sm ring-1 ring-indigo-100/70"
+                            : "border-slate-100 bg-slate-50/50 hover:border-violet-100 hover:bg-white hover:shadow-sm"
+                        }`}
+                      >
+                        <div
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold shadow-sm ${
+                            active
+                              ? "bg-gradient-to-br from-violet-400 to-indigo-500 text-white"
+                              : "bg-gradient-to-br from-indigo-100 to-violet-100 text-indigo-800"
+                          }`}
+                        >
+                          {initial}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                active ? "bg-emerald-500" : "bg-slate-300"
+                              }`}
+                            />
+                            <div className="truncate text-sm font-semibold text-[#1B254B]">{name}</div>
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                            {getContactNumber(chat.id)} · {formatTime(chat.lastMessageAt)}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+                ) : (
+                  <div className="rounded-xl border border-dashed border-slate-200 px-4 py-8 text-center text-sm text-slate-500">
+                    No conversations yet.
+                  </div>
+                )}
+              </div>
             </div>
           </aside>
 
-          <section className="min-w-0 flex-1">
+          <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             {activeChat ? (
-              <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white">
-                <div className="flex items-center justify-between border-b border-zinc-200 bg-zinc-50/70 px-4 py-3">
-                  <div>
-                    <div className="text-sm font-semibold text-zinc-900">
-                      {activeChat.name || activeChat.id}
+              <div className="ds-card flex min-h-0 flex-1 flex-col overflow-hidden p-0 shadow-soft">
+                <div className="flex shrink-0 flex-col gap-3 border-b border-slate-100 bg-slate-50/90 px-5 py-4 md:flex-row md:items-center md:justify-between md:px-6">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-400 to-indigo-500 text-sm font-bold text-white shadow-sm">
+                      {(String(activeChat.name || activeChat.id || "?")[0] || "?").toUpperCase()}
                     </div>
-                    <div className="text-xs text-zinc-500">{getContactNumber(activeChat.id)}</div>
+                    <div className="min-w-0">
+                      <div className="truncate text-base font-bold text-[#1B254B]">
+                        {activeChat.name || activeChat.id}
+                      </div>
+                      <div className="truncate text-xs font-medium text-slate-500">
+                        {getContactNumber(activeChat.id)}
+                      </div>
+                    </div>
                   </div>
-                  <div className="text-xs text-zinc-500">
-                    Last message: {formatTime(activeChat.lastMessageAt)}
+                  <div className="shrink-0 rounded-xl border border-slate-100 bg-white px-3 py-2 text-[11px] text-slate-500 shadow-sm md:text-xs">
+                    <span className="font-semibold text-slate-400">Last message</span>
+                    <span className="mt-0.5 block font-medium text-slate-600">
+                      {formatTime(activeChat.lastMessageAt)}
+                    </span>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-white px-4 py-2.5">
-                  <div className="text-xs font-medium text-zinc-600">
-                    {aiEnabled ? "AI auto reply is ON" : "AI auto reply is OFF (manual mode)"}
+                <div className="flex shrink-0 flex-col gap-2 border-b border-slate-100 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                  <div className="text-xs font-medium text-slate-600">
+                    {aiEnabled ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                        AI auto-reply is on
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2 w-2 rounded-full bg-amber-400" />
+                        Manual mode — you can send messages below
+                      </span>
+                    )}
                   </div>
-                  {aiEnabled ? (
-                    <button
-                      type="button"
-                      className="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
-                      onClick={() => toggleAiReplies(false)}
-                    >
-                      Stop AI Replies
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
-                      onClick={() => toggleAiReplies(true)}
-                    >
-                      Enable AI Replies
-                    </button>
-                  )}
+                  <div className="flex shrink-0 gap-2">
+                    {aiEnabled ? (
+                      <button
+                        type="button"
+                        className="ds-btn-secondary py-2 pl-3 pr-3 text-xs font-semibold"
+                        onClick={() => toggleAiReplies(false)}
+                      >
+                        Stop AI replies
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="ds-btn-primary py-2 pl-3 pr-3 text-xs font-semibold"
+                        onClick={() => toggleAiReplies(true)}
+                      >
+                        Enable AI replies
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div
                   ref={messagesContainerRef}
-                  className="h-full min-h-0 space-y-2 overflow-y-auto bg-[#efeae2] p-4"
+                  className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain bg-[#f4f6fb]/90 p-4 [scrollbar-width:thin] md:p-5"
                 >
                   {(activeChat.messages || []).length ? (
                     activeChat.messages.map((msg) => (
@@ -222,10 +267,10 @@ export default function Chats() {
                         className={`flex ${msg.fromMe ? "justify-end" : "justify-start"}`}
                       >
                         <div
-                          className={`max-w-[82%] rounded-lg px-3 py-2 text-sm leading-relaxed shadow-[0_1px_0_rgba(0,0,0,0.08)] ${
+                          className={`max-w-[min(82%,420px)] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${
                             msg.fromMe
-                              ? "rounded-tr-sm bg-[#d9fdd3] text-[#111b21]"
-                              : "rounded-tl-sm border border-[#e9edef] bg-white text-[#111b21]"
+                              ? "rounded-tr-md border border-indigo-200/90 bg-gradient-to-br from-indigo-50 to-violet-50/80 text-[#1B254B] shadow-soft"
+                              : "rounded-tl-md border border-slate-200/80 bg-white text-[#1B254B] shadow-soft"
                           }`}
                         >
                           {msg.mediaPath ? (
@@ -233,35 +278,33 @@ export default function Chats() {
                               <img
                                 src={`${API_BASE}/api/items/${msg.mediaPath}`}
                                 alt="chat media"
-                                className="max-h-56 w-full rounded-md object-cover"
+                                className="max-h-56 w-full rounded-xl object-cover ring-1 ring-slate-200/60"
                               />
                               {msg.body && msg.body !== "[image]" ? (
-                                <div className="text-xs">{msg.body}</div>
+                                <div className="text-slate-700">{msg.body}</div>
                               ) : null}
                             </div>
                           ) : (
-                            <div>{msg.body || `[${msg.type || "chat"}]`}</div>
+                            <div className="text-[#1B254B]">
+                              {msg.body || `[${msg.type || "chat"}]`}
+                            </div>
                           )}
-                          <div
-                            className={`mt-1 text-right text-[11px] ${
-                              msg.fromMe ? "text-[#667781]" : "text-[#667781]"
-                            }`}
-                          >
+                          <div className="mt-1.5 text-right text-[10px] font-medium text-slate-400">
                             {formatTime(msg.timestamp)}
                           </div>
                         </div>
                       </div>
                     ))
                   ) : (
-                    <div className="text-sm text-zinc-500">
+                    <div className="rounded-xl border border-dashed border-slate-200 bg-white py-16 text-center text-sm text-slate-500 shadow-sm">
                       No messages in this conversation yet.
                     </div>
                   )}
                 </div>
 
                 {!aiEnabled ? (
-                  <div className="border-t border-zinc-200 bg-white p-3">
-                    <div className="flex items-center gap-2">
+                  <div className="shrink-0 border-t border-slate-100 bg-white p-3 md:p-4">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                       <input
                         type="text"
                         value={manualText}
@@ -269,22 +312,26 @@ export default function Chats() {
                         onKeyDown={(e) => {
                           if (e.key === "Enter") sendManualMessage();
                         }}
-                        placeholder="Type message to send manually..."
-                        className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-400"
+                        placeholder="Type a message to send manually…"
+                        className="ds-input rounded-xl py-2.5"
                       />
                       <button
                         type="button"
                         onClick={sendManualMessage}
                         disabled={sending || !manualText.trim()}
-                        className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+                        className="ds-btn-primary shrink-0 px-6 disabled:pointer-events-none disabled:opacity-50"
                       >
-                        {sending ? "Sending..." : "Send"}
+                        {sending ? "Sending…" : "Send"}
                       </button>
                     </div>
                   </div>
                 ) : null}
               </div>
-            ) : null}
+            ) : (
+              <div className="ds-card flex min-h-[200px] flex-1 items-center justify-center border-dashed text-sm text-slate-500 shadow-soft">
+                Select a conversation
+              </div>
+            )}
           </section>
         </div>
       ) : null}
